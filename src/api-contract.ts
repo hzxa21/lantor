@@ -1,4 +1,7 @@
 import type {
+  ActivityFeedRequest,
+  ActivityFeedPage,
+  ActivityFeedCounts,
   Agent,
   AgentTools,
   AgentActivity,
@@ -74,6 +77,14 @@ export type ApiContract = {
   update_watched_apps: {
     args: { apps: string[] };
     result: { apps: string[] };
+  };
+  load_activity_feed: {
+    args: { request: ActivityFeedRequest };
+    result: ActivityFeedPage;
+  };
+  load_activity_counts: {
+    args: { mentionHandles: string[] };
+    result: ActivityFeedCounts;
   };
   load_agent_detail: {
     args: { agentId: string };
@@ -490,6 +501,8 @@ const API_COMMAND_NAMES = {
   load_channel_messages: true,
   load_channel_previews: true,
   load_activity_messages: true,
+  load_activity_feed: true,
+  load_activity_counts: true,
   search_messages: true,
   find_in_thread: true,
   load_message: true,

@@ -231,6 +231,8 @@ fn web_router(state: Arc<WebState>, dist_dir: PathBuf) -> Router {
 /// Every `/api` route, shared by the web server and the desktop window.
 fn api_router(state: Arc<WebState>) -> Router {
     Router::new()
+        .route("/api/load_activity_feed", post(api_load_activity_feed))
+        .route("/api/load_activity_counts", post(api_load_activity_counts))
         .route("/api/health", get(api_health))
         .route(
             "/api/bootstrap",
@@ -752,6 +754,26 @@ async fn api_load_activity_messages(
     Json(request): Json<LoadActivityMessagesRequest>,
 ) -> Result<impl IntoResponse, Response> {
     message_commands::load_activity_messages(&state.pool, request)
+        .await
+        .map(Json)
+        .map_err(api_error)
+}
+
+async fn api_load_activity_feed(
+    State(state): State<Arc<WebState>>,
+    Json(request): Json<crate::owner_inbox::feed::FeedPageRequest>,
+) -> Result<impl IntoResponse, Response> {
+    crate::owner_inbox::feed::page(&state.pool, request.request)
+        .await
+        .map(Json)
+        .map_err(api_error)
+}
+
+async fn api_load_activity_counts(
+    State(state): State<Arc<WebState>>,
+    Json(request): Json<crate::owner_inbox::feed::FeedCountsRequest>,
+) -> Result<impl IntoResponse, Response> {
+    crate::owner_inbox::feed::counts(&state.pool, &request.mention_handles)
         .await
         .map(Json)
         .map_err(api_error)

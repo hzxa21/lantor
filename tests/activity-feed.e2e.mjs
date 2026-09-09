@@ -1,65 +1,68 @@
-// Production UI with isolated API/SSE: system noise, lazy Activity hydration,
-// read state and navigation to the first unread agent reply. No live data.
+// Production UI against an isolated API; never reads or changes live inbox state.
 import assert from "node:assert/strict";
 import { createServer } from "node:http";
 import { readFile, mkdir } from "node:fs/promises";
 import { resolve, join } from "node:path";
-import { chromium, webkit } from "playwright";
+import { chromium } from "playwright";
 
 const id = n => `00000000-0000-4000-8000-${String(n).padStart(12, "0")}`;
-const base = Date.now() - 90_000;
-const at = n => new Date(base + n * 1000).toISOString();
-const channelId = id(801), dmId = id(802), systemId = id(803), readChannelId = id(804);
-const agent = { id: id(800), handle: "arch", display_name: "arch", role: "agent", status: "idle", runtime: "codex",
-  model: "", reasoning_effort: "", service_tier: "", avatar: "A", description: "", launch_command: "", environment_variables: "",
-  working_directory: "", workspace_exists: false, workspace_memory_path: "", workspace_memory_exists: false,
-  workspace_entries: [], details_loaded: true, daily_budget_micros: 0, subscription_status: null };
-const message = (n, role, body, extra = {}) => ({ id: id(n), seq: n, channel_id: channelId, thread_root_id: null,
-  sender_agent_id: !["owner", "system"].includes(role) ? agent.id : null, sender_name: !["owner", "system"].includes(role) ? "arch" : role === "owner" ? "Dylan" : "Lantor",
-  sender_role: role, body, is_task: false, thread_followed: true, delivery_state: "complete", stream_key: "",
-  task_number: null, task_status: null, attachments: [], artifacts: [], created_at: at(n), updated_at: at(n), ...extra });
-const root = message(10, "system", "Reminder thread root");
-const reply = message(20, "Architecture steward", "Agent investigation complete", { thread_root_id: root.id });
-const readRoot = message(60, "system", "Task thread root", { channel_id: readChannelId, is_task: true });
-const readReply = message(61, "agent", "Previously read agent result", { channel_id: readChannelId, thread_root_id: readRoot.id });
-const initialMessages = [root, reply,
-  message(30, "system", "Reminder: @Dylan system mention", { thread_root_id: root.id }),
-  message(40, "owner", "Owner follow-up", { thread_root_id: root.id }),
-  message(45, "system", "System-only task notification", { channel_id: systemId, is_task: true }),
-  message(50, "agent", "Agent direct response", { channel_id: dmId }),
-  message(51, "system", "DM system notification", { channel_id: dmId }), readRoot, readReply,
-  message(62, "system", "New reminder after read agent result", { channel_id: readChannelId, thread_root_id: readRoot.id })];
-const initialChannels = [
-  { id: channelId, name: "agent-results", unread_count: 2, agent_unread_count: 1 },
-  { id: dmId, name: "dm:arch", kind: "dm", dm_agent_id: agent.id, unread_count: 2, agent_unread_count: 1 },
-  { id: systemId, name: "system-only", unread_count: 1, agent_unread_count: 0 },
-  { id: readChannelId, name: "read-results", unread_count: 1, agent_unread_count: 0 },
-].map(c => ({ kind: "channel", dm_agent_id: null, description: "", github_unread_count: 0, github_review_synced_at: null, ...c }));
-const initialActivities = [
-  { thread_root_id: root.id, channel_id: channelId, reply_count: 3, unread_count: 2, agent_unread_count: 1,
-    first_unread_agent_message_id: reply.id, latest_message_id: id(40), latest_activity_at: at(40) },
-  { thread_root_id: readRoot.id, channel_id: readChannelId, reply_count: 2, unread_count: 1, agent_unread_count: 0,
-    first_unread_agent_message_id: null, latest_message_id: id(62), latest_activity_at: at(62) },
-];
-const initialState = { db_url: "synthetic://activity", web_base_url: null, owner_profile: { display_name: "Dylan", avatar: "D", description: "" },
-  channels: initialChannels, messages: [], channel_message_history: [], agents: [agent], channel_members: [],
-  tasks: [{ id: id(900), number: 1, message_id: readRoot.id, channel_id: readChannelId, channel_name: "read-results",
-    title: "Synthetic task card", status: "in_review", assignee_id: agent.id, assignee_name: "arch", created_at: at(60), updated_at: at(70), version: 1 }],
-  reminders: [{ id: id(901), title: "Synthetic due reminder card", note: "System reminder note", status: "fired",
-    channel_id: channelId, thread_root_id: root.id, message_id: id(30), due_at: at(30), fired_at: at(30) }],
-  thread_activities: initialActivities, saved_messages: [], dismissed_inbox_items: {}, read_inbox_items: {}, artifacts: [],
-  agent_runs: [], agent_work_items: [], agent_activities: [], supervisor: { pid: null, status: "stopped", updated_at: null },
-  launch_agent: { label: "", plist_path: "", installed: false, loaded: false }, ui_event_cursor: 0 };
-// Agent replies counted in the channel's unread totals that no receipt has covered yet.
-let state, messages, cursor = 0, emulateThreadReceipts = false, receiptableReplies = 0;
-const clients = new Set(), requests = [];
-const until = async (check, message) => {
-  for (const end = Date.now() + 5_000; Date.now() < end; await new Promise(done => setTimeout(done, 50))) {
-    const value = check(); if (value) return value;
-  }
-  throw new Error(message);
+const now = new Date().toISOString();
+const earlier = new Date(Date.now() - 3_600_000).toISOString();
+const channelId = id(1);
+const message = (n, extra = {}) => ({
+  id: id(n), seq: n, channel_id: channelId, thread_root_id: null,
+  sender_agent_id: null, sender_name: "Agent", sender_role: "agent",
+  body: "Followed discussion", is_mention: false, thread_followed: true,
+  delivery_state: "complete", stream_key: "", task_number: null, task_status: null,
+  attachments: [], artifacts: [], created_at: earlier, updated_at: earlier, ...extra,
+});
+const root = message(2);
+const reply = message(3, { thread_root_id: root.id, body: "Previously read agent result", created_at: now, updated_at: now });
+const oldMentions = count => Array.from({ length: count }, (_, index) => ({
+  id: id(100 + index), number: index + 1, message_id: root.id, channel_id: channelId,
+  title: `Old review ${index + 1}`, status: "in_review", version: 1,
+  channel_name: "activity-test", assignee_id: null, assignee_name: null,
+  created_at: earlier, updated_at: earlier,
+}));
+const state = {
+  db_url: "synthetic://activity-feed", web_base_url: null,
+  owner_profile: { display_name: "Test owner", avatar: "T", description: "" },
+  channels: [{ id: channelId, name: "activity-test", description: "", kind: "channel",
+    dm_agent_id: null, unread_count: 0, github_unread_count: 0, github_review_synced_at: null }],
+  messages: [root, reply], channel_message_history: [{ channel_id: channelId, before_seq: null, has_more: false }],
+  agents: [], tasks: [], channel_members: [],
+  thread_activities: [{ thread_root_id: root.id, channel_id: channelId, reply_count: 1,
+    unread_count: 0, latest_message_id: reply.id, latest_activity_at: now }],
+  saved_messages: [], dismissed_inbox_items: {}, read_inbox_items: {}, artifacts: [], reminders: [],
+  agent_schedules: [], agent_runs: [], agent_work_items: [], agent_activities: [],
+  supervisor: { pid: null, status: "stopped", updated_at: null },
+  launch_agent: { label: "", plist_path: "", installed: false, loaded: false }, ui_event_cursor: 0,
 };
-const publish = event => { cursor++; for (const client of clients) client.write(`id: ${cursor}\nevent: lantor\ndata: ${JSON.stringify(event)}\n\n`); };
+let olderMentions = oldMentions(35);
+function feedItems() {
+  const mentions = olderMentions.map(mention => ({
+    id: `mention:${mention.id}`, dismissId: `mention:${mention.id}`, kind: "mention",
+    title: mention.title, excerpt: "@Owner review result", surface: "#activity-test", actor: "Agent",
+    timestamp: mention.updated_at, unread: true, actorAgentId: null, actorRole: "agent",
+    channelId, threadId: root.id, messageId: root.id, replyCount: 0, newCount: 0,
+  }));
+  const threads = state.messages.filter(m => m.thread_root_id).map(m => ({
+    id: `thread:${m.thread_root_id}`, dismissId: `thread:${m.thread_root_id}`, kind: "thread",
+    title: m.body, excerpt: m.body, surface: "#activity-test", actor: m.sender_name,
+    timestamp: m.created_at, unread: false, actorAgentId: null, actorRole: "agent",
+    channelId, threadId: m.thread_root_id, messageId: m.id, replyCount: 1, newCount: 0,
+  }));
+  return [...mentions, ...threads].filter(item => !state.dismissed_inbox_items[item.id])
+    .map(item => ({ ...item, unread: item.unread && !state.read_inbox_items[item.id] }))
+    .sort((a, b) => Date.parse(b.timestamp) - Date.parse(a.timestamp) || b.id.localeCompare(a.id));
+}
+let failNextFeed = false;
+let heldFeed = null;
+let inFlightFeeds = 0;
+let maxInFlightFeeds = 0;
+const requests = [];
+const clients = new Set();
+let activityLoads = 0;
 const api = createServer(async (req, res) => {
   const url = new URL(req.url, "http://localhost");
   if (!url.pathname.startsWith("/api/")) {
@@ -72,149 +75,162 @@ const api = createServer(async (req, res) => {
     return;
   }
   if (url.pathname === "/api/events") {
-    res.writeHead(200, { "content-type": "text/event-stream" }); res.write(": ready\n\n"); clients.add(res); res.on("close", () => clients.delete(res)); return;
+    res.writeHead(200, { "content-type": "text/event-stream" }); res.write(": ready\n\n");
+    clients.add(res); res.on("close", () => clients.delete(res)); return;
   }
   let raw = ""; for await (const chunk of req) raw += chunk;
-  const args = raw ? JSON.parse(raw) : {}; requests.push({ path: url.pathname, args });
+  const args = raw ? JSON.parse(raw) : {};
+  requests.push({ path: url.pathname, args });
   let result = { ok: true };
   switch (url.pathname) {
-    case "/api/bootstrap": result = { ...state, ui_event_cursor: cursor }; break;
-    case "/api/load_channel_previews": result = []; break;
-    case "/api/load_activity_messages": result = messages.filter(m => !["owner", "system"].includes(m.sender_role) || [root.id, readRoot.id].includes(m.id)); break;
-    case "/api/load_message": result = messages.find(m => m.id === args.messageId); break;
-    case "/api/load_channel_messages": result = { messages: [], next_before_seq: null, has_more: false }; break;
-    case "/api/load_thread_page": result = { messages: messages.filter(m => m.id === args.threadRootId || m.thread_root_id === args.threadRootId), next_before_seq: null, has_more: false }; break;
-    case "/api/load_ui_state": result = Object.fromEntries(args.scopes.map(scope => [scope, state[scope]])); break;
-    case "/api/replay_ui_events": result = { cursor, replayGap: false, events: [] }; break;
+    case "/api/bootstrap": result = state; break;
+    case "/api/load_activity_messages": throw new Error("Activity must not hydrate full messages");
+    case "/api/load_activity_counts": {
+      const items = feedItems(); result = { total: items.length, unread: items.filter(i => i.unread).length }; break;
+    }
+    case "/api/load_activity_feed": {
+      activityLoads++;
+      inFlightFeeds++; maxInFlightFeeds = Math.max(maxInFlightFeeds, inFlightFeeds);
+      const request = args.request;
+      let items = feedItems().filter(i => request.filter === "all" || (request.filter === "unread" ? i.unread : i.kind === request.filter));
+      const cursor = request.after ?? request.before;
+      const compare = i => Date.parse(i.timestamp) - Date.parse(cursor.timestamp) || i.id.localeCompare(cursor.id);
+      if (cursor) items = items.filter(i => request.before ? compare(i) > 0 : compare(i) < 0);
+      if (request.before) items.reverse();
+      const more = items.length > 30;
+      items = items.slice(0, 30);
+      if (request.before) items.reverse();
+      const toCursor = i => i ? { id: i.id, timestamp: i.timestamp } : null;
+      result = { items,
+        nextCursor: (request.before || more) ? toCursor(items.at(-1)) : null,
+        previousCursor: (request.before ? more : request.after) ? toCursor(items[0]) : null,
+      };
+      if (heldFeed && !heldFeed.started) { heldFeed.started = true; await heldFeed.promise; }
+      inFlightFeeds--;
+      if (failNextFeed) { failNextFeed = false; res.writeHead(500, { "content-type": "application/json" }).end(JSON.stringify({ error: "Fixture query failure" })); return; }
+      break;
+    }
     case "/api/mark_inbox_items_read":
       for (const item of args.items) state.read_inbox_items[item.itemId] = item.dismissedUntil;
-      if (emulateThreadReceipts) {
-        // Like the backend: a thread receipt clears replies up to its cutoff and refreshes read state.
-        const covered = a => args.items.some(item => item.itemId === `thread:${a.thread_root_id}`
-          && Date.parse(item.dismissedUntil) >= Date.parse(a.latest_activity_at));
-        // The channel totals drop the receipted replies too.
-        for (const a of state.thread_activities.filter(covered)) {
-          state.channels = state.channels.map(c => c.id === a.channel_id ? { ...c,
-            unread_count: c.unread_count - receiptableReplies, agent_unread_count: c.agent_unread_count - receiptableReplies } : c);
-          receiptableReplies = 0;
-        }
-        state.thread_activities = state.thread_activities.map(a => covered(a)
-          ? { ...a, unread_count: 0, agent_unread_count: 0, first_unread_agent_message_id: null } : a);
-        setTimeout(() => publish({ type: "refresh", reason: "owner_inbox_read" }), 0);
-      }
       break;
-    case "/api/mark_channel_read":
-      state.channels = state.channels.map(c => c.id === args.channelId ? { ...c, unread_count: 0, agent_unread_count: 0 } : c);
-      state.thread_activities = state.thread_activities.map(a => a.channel_id === args.channelId
-        ? { ...a, unread_count: 0, agent_unread_count: 0, first_unread_agent_message_id: null } : a);
+    case "/api/dismiss_inbox_items":
+      for (const item of args.items) state.dismissed_inbox_items[item.itemId] = item.dismissedUntil;
       break;
+    case "/api/load_channel_previews": result = []; break;
+    case "/api/load_channel_messages": result = { messages: state.messages, next_before_seq: null, has_more: false }; break;
+    case "/api/load_thread_messages": result = state.messages; break;
+    case "/api/load_ui_state": result = Object.fromEntries(args.scopes.map(scope => [scope, state[scope]])); break;
+    case "/api/replay_ui_events": result = { cursor: 0, replayGap: false, events: [] }; break;
   }
   res.writeHead(200, { "content-type": "application/json" }).end(JSON.stringify(result));
 });
 await new Promise(done => api.listen(0, "127.0.0.1", done));
 let browser;
 try {
-  for (const [name, engine, width] of [["desktop", chromium, 1440], ["mobile", webkit, 390]]) {
-    state = structuredClone(initialState); messages = structuredClone(initialMessages); requests.length = 0; emulateThreadReceipts = false;
-    receiptableReplies = 0;
-    browser = await engine.launch();
-    const page = await browser.newPage({ serviceWorkers: "block", viewport: { width, height: 900 } });
-    page.setDefaultTimeout(10_000);
+  browser = await chromium.launch();
+  for (const width of [1440, 390]) {
+    const context = await browser.newContext({ serviceWorkers: "block", viewport: { width, height: 960 } });
+    const page = await context.newPage(); page.setDefaultTimeout(5000);
     const errors = []; page.on("pageerror", error => errors.push(error.message));
-    await page.goto(`http://127.0.0.1:${api.address().port}`, { waitUntil: "domcontentloaded" });
-    const trigger = page.locator(width < 760 ? ".mobile-bottom-nav" : ".sidebar").getByRole("button", { name: /^Activity/ });
-    await trigger.click();
-    const dialog = page.getByRole("dialog", { name: "Activity", exact: true });
-    const rows = dialog.locator(".activity-feed-row");
-    await dialog.getByRole("button", { name: "Open Agent investigation complete", exact: true }).waitFor();
-    assert.equal(await rows.count(), 3, "agent thread/DM/read result only after lazy hydration");
-    assert.equal(await rows.filter({ hasText: "Previously read agent result" }).locator(".activity-feed-unread-dot").count(), 0);
-    assert.equal(await dialog.getByRole("button", { name: "Tasks", exact: true }).count(), 0);
-    assert.equal(await dialog.getByRole("button", { name: "Reminders", exact: true }).count(), 0);
-    assert.equal(await rows.filter({ hasText: /Synthetic|Reminder|notification|Owner follow-up/ }).count(), 0);
-    assert.equal(await rows.locator(".activity-feed-unread-dot").count(), 2);
-    await dialog.getByRole("button", { name: "Mentions", exact: true }).click();
-    await dialog.getByText("Nothing new", { exact: true }).waitFor();
-    await dialog.getByRole("button", { name: "All", exact: true }).click();
-    const target = rows.filter({ hasText: "Agent investigation complete" });
-    if (width < 760) await dialog.getByRole("button", { name: "Mark all read", exact: true }).click();
-    else await target.getByRole("button", { name: "Mark read", exact: true }).click();
-    await target.locator(".activity-feed-unread-dot").waitFor({ state: "detached" });
-
-    const notification = message(95, "system", "Reminder: @Dylan live noise", { thread_root_id: root.id });
-    messages.push(notification);
-    state.channels = state.channels.map(c => c.id === channelId ? { ...c, unread_count: 1 } : c);
-    state.thread_activities = state.thread_activities.map(a => a.thread_root_id === root.id
-      ? { ...a, unread_count: 1, latest_message_id: notification.id, latest_activity_at: notification.created_at } : a);
-    publish({ type: "message_upsert", message: notification });
-    await page.waitForTimeout(800);
-    assert.equal(await target.locator(".activity-feed-unread-dot").count(), 0, "system event cannot revive a read agent result");
-    assert.equal(await dialog.locator(".activity-feed-new-activity").count(), 0, "system event cannot move or add feed items");
-    assert.equal(await rows.filter({ hasText: "live noise" }).count(), 0);
-
-    const first = message(99, "agent", "First unread agent reply", { thread_root_id: root.id });
-    const fresh = message(100, "agent", "Fresh agent result", { thread_root_id: root.id });
-    messages.push(first, fresh);
-    state.channels = state.channels.map(c => c.id === channelId ? { ...c, unread_count: 3, agent_unread_count: 2 } : c);
-    state.thread_activities = state.thread_activities.map(a => a.thread_root_id === root.id
-      ? { ...a, unread_count: 3, agent_unread_count: 2, first_unread_agent_message_id: first.id,
-        latest_message_id: fresh.id, latest_activity_at: fresh.created_at } : a);
-    publish({ type: "message_upsert", message: fresh });
-    await dialog.getByRole("button", { name: "1 new activity", exact: true }).click();
-    const latest = rows.filter({ hasText: "Fresh agent result" });
-    await latest.getByText("2 new", { exact: true }).waitFor();
-    if (process.env.LANTOR_UI_SCREENSHOTS) {
-      await mkdir(process.env.LANTOR_UI_SCREENSHOTS, { recursive: true });
-      await page.screenshot({ path: join(process.env.LANTOR_UI_SCREENSHOTS, `activity-agent-${name}.png`) });
-    }
-    await latest.getByRole("button", { name: "Open Fresh agent result", exact: true }).click();
-    await dialog.waitFor({ state: "detached" });
-    await page.locator(`.thread [data-message-id="${first.id}"]`).waitFor();
-    assert.ok(requests.some(r => r.path === "/api/load_message" && r.args.messageId === first.id), "opens first unread agent reply absent from the initial snapshot");
-
-    if (width >= 1101) {
-      // A focused thread (default on wide desktop) hides the conversation, whose
-      // read watermark was the only receipt for replies arriving in the open thread.
-      await page.locator(".app.thread-expanded").waitFor();
-      emulateThreadReceipts = true;
-      // Unfollowed, the thread leaves Activity once read, so a channel entry
-      // for the same replies would show up in its place.
-      const unfollowed = { ...messages.find(m => m.id === root.id), thread_followed: false };
-      messages = messages.map(m => m.id === root.id ? unfollowed : m);
-      publish({ type: "message_upsert", message: unfollowed });
-      const badge = trigger.locator(".unread-badge");
-      const badgeValue = async () => await badge.count() ? Number(await badge.textContent()) : 0;
-      await page.waitForTimeout(300);
-      const before = await badgeValue();
-      const late = message(110, "agent", "Late reply in the expanded thread", { thread_root_id: root.id });
-      messages.push(late);
-      // Like the backend, channel totals count thread replies above the watermark.
-      state.channels = state.channels.map(c => c.id === channelId
-        ? { ...c, unread_count: c.unread_count + 1, agent_unread_count: c.agent_unread_count + 1 } : c);
-      receiptableReplies = 1;
-      state.thread_activities = state.thread_activities.map(a => a.thread_root_id === root.id
-        ? { ...a, reply_count: a.reply_count + 1, unread_count: 1, agent_unread_count: 1, first_unread_agent_message_id: late.id,
-          latest_message_id: late.id, latest_activity_at: late.created_at } : a);
-      const sent = requests.length;
-      publish({ type: "message_upsert", message: late });
-      await page.locator(`.thread [data-message-id="${late.id}"]`).waitFor();
-      await until(() => requests.slice(sent).some(r => r.path === "/api/mark_inbox_items_read"
-        && r.args.items.some(item => item.itemId === `thread:${root.id}` && item.dismissedUntil === late.created_at)),
-        "expanded thread receipts its new reply, fenced to the snapshot's latest activity");
-      for (const end = Date.now() + 5_000; await badgeValue() !== before && Date.now() < end;) await page.waitForTimeout(50);
-      assert.equal(await badgeValue(), before, "Activity unread clears while the thread stays expanded");
+    for (const [mentionCount, readThreadCount] of [[35, 0], [125, 0], [35, 125]]) {
+      olderMentions = oldMentions(mentionCount);
+      state.read_inbox_items = {};
+      state.dismissed_inbox_items = {};
+      state.messages = [root, reply];
+      for (let index = 0; index < readThreadCount; index++) {
+        const otherRoot = message(1000 + index * 2);
+        state.messages.push(otherRoot, message(1001 + index * 2, {
+          thread_root_id: otherRoot.id, body: `Another read thread ${index}`,
+          created_at: new Date(Date.parse(now) - 1000).toISOString(),
+        }));
+      }
+      const before = activityLoads;
+      await page.goto(`http://127.0.0.1:${api.address().port}`, { waitUntil: "domcontentloaded" });
+      const trigger = page.locator(width > 760 ? ".sidebar" : ".mobile-bottom-nav").getByRole("button", { name: /Activity/ });
       await trigger.click();
+      const dialog = page.getByRole("dialog", { name: "Activity", exact: true });
       await dialog.waitFor();
-      assert.equal(await dialog.locator(".activity-feed-unread-dot").count(), before,
-        "no unread channel entry replaces the read thread");
+      for (let i = 0; i < 100 && activityLoads === before; i++) await page.waitForTimeout(20);
+      assert.ok(activityLoads > before, "Activity loads its messages");
+      await dialog.locator(".activity-feed-row").first().waitFor();
+      const readRow = dialog.locator(".activity-feed-row").filter({ hasText: reply.body });
+      await dialog.getByRole("button", { name: "Threads", exact: true }).click();
+      await readRow.waitFor();
+      assert.equal(await readRow.count(), 1, "followed agent reply is independently fetched in Threads");
+      await dialog.getByRole("button", { name: "All", exact: true }).click();
+      await readRow.waitFor();
+      assert.equal(await readRow.count(), 1, "All shows the latest agent reply without loading older pages");
+      assert.ok((await dialog.locator(".activity-feed-row").first().innerText()).includes(reply.body), "All is newest first regardless of unread state");
+      assert.equal(await readRow.locator('[aria-label="Unread"]').count(), 0, "read agent messages stay read");
+      if (process.env.LANTOR_UI_SCREENSHOTS) {
+        await mkdir(process.env.LANTOR_UI_SCREENSHOTS, { recursive: true });
+        await page.screenshot({ path: join(process.env.LANTOR_UI_SCREENSHOTS, `activity-all-${width}-${mentionCount}-${readThreadCount}.png`) });
+      }
+      await dialog.getByRole("button", { name: "Unread", exact: true }).click();
+      await dialog.locator(".activity-feed-row").first().waitFor();
+      assert.equal(await readRow.count(), 0, "Unread still excludes the read agent thread");
+      assert.equal(await dialog.locator(".activity-feed-row").count(), 30, "Unread still includes old agent mentions");
+      const firstPageTitle = await dialog.locator(".activity-feed-row h3").first().innerText();
+      await dialog.getByRole("button", { name: "Next page", exact: true }).click();
+      await dialog.locator(".activity-feed-row").first().waitFor();
+      assert.ok(await dialog.locator(".activity-feed-row").count() <= 30, "next page replaces, never appends DOM");
+      assert.notEqual(await dialog.locator(".activity-feed-row h3").first().innerText(), firstPageTitle);
+      const footerBox = await dialog.locator(".activity-feed-pagination").boundingBox();
+      assert.ok(footerBox && footerBox.y >= 0 && footerBox.y + footerBox.height <= 960, "pagination remains inside viewport");
+      await dialog.getByRole("button", { name: "Previous page", exact: true }).click();
+      await dialog.locator(".activity-feed-row").first().waitFor();
+      assert.equal(await dialog.locator(".activity-feed-row h3").first().innerText(), firstPageTitle);
+      await dialog.getByRole("button", { name: "All", exact: true }).click();
+      await readRow.waitFor();
+      assert.equal(await readRow.count(), 1, "switching filters restores the latest thread");
+      assert.ok(await dialog.evaluate(e => e.scrollWidth <= e.clientWidth + 1), "Activity has no horizontal overflow");
       await page.keyboard.press("Escape");
       await dialog.waitFor({ state: "detached" });
-      assert.equal(requests.slice(sent).filter(r => r.path === "/api/mark_channel_read").length, 0, "hidden conversation is not marked read");
     }
-    assert.equal(errors.length, 0, errors.join("\n"));
-    console.log(`PASS ${name}: agent-only hydration, no system cards/mentions/unread, live reply, first-unread navigation`);
-    await browser.close(); browser = null;
+    await page.locator(width > 760 ? ".sidebar" : ".mobile-bottom-nav").getByRole("button", { name: /Activity/ }).click();
+    const dialog = page.getByRole("dialog", { name: "Activity", exact: true });
+    await dialog.locator(".activity-feed-row").first().waitFor();
+    let release;
+    heldFeed = { started: false, promise: new Promise(resolve => { release = resolve; }) };
+    await dialog.getByRole("button", { name: "Threads", exact: true }).click();
+    for (let i = 0; i < 100 && !heldFeed.started; i++) await page.waitForTimeout(20);
+    assert.ok(heldFeed.started);
+    await dialog.getByRole("button", { name: "Unread", exact: true }).click();
+    await dialog.getByRole("button", { name: "Mentions", exact: true }).click();
+    release(); heldFeed = null;
+    await dialog.locator(".activity-feed-row").first().waitFor();
+    assert.ok((await dialog.locator(".activity-feed-row h3").first().innerText()).includes("Old review"), "late Threads response cannot populate Mentions");
+    assert.equal(maxInFlightFeeds, 1, "rapid filter changes keep only one request in flight");
+    failNextFeed = true;
+    await dialog.getByRole("button", { name: "Latest activity", exact: true }).click();
+    await dialog.getByRole("alert").waitFor();
+    assert.equal(await dialog.locator(".activity-feed-row").count(), 0, "failed page does not expose stale rows as current");
+    await dialog.getByRole("button", { name: "Retry loading activity", exact: true }).click();
+    await dialog.locator(".activity-feed-row").first().waitFor();
+    await dialog.getByRole("button", { name: "Mark page read", exact: true }).click();
+    await page.waitForFunction(() => !document.querySelector(".activity-feed-body[aria-busy=true]") && document.querySelectorAll(".activity-feed-row").length > 0);
+    assert.equal(Object.keys(state.read_inbox_items).length, 30, "bulk read covers only the current page");
+    await dialog.getByRole("button", { name: "Dismiss page", exact: true }).click();
+    await page.waitForFunction(() => !document.querySelector(".activity-feed-body[aria-busy=true]") && document.querySelectorAll(".activity-feed-row").length === 5);
+    assert.equal(Object.keys(state.dismissed_inbox_items).length, 30, "bulk dismissal covers only the current page");
+    await dialog.getByRole("button", { name: "Threads", exact: true }).click();
+    await dialog.locator(".activity-feed-row").first().waitFor();
+    await dialog.getByRole("button", { name: "Next page", exact: true }).click();
+    await dialog.locator(".activity-feed-row").first().waitFor();
+    await dialog.getByRole("button", { name: "Close activity", exact: true }).click();
+    await dialog.waitFor({ state: "detached" });
+    await page.locator(width > 760 ? ".sidebar" : ".mobile-bottom-nav").getByRole("button", { name: /Activity/ }).click();
+    await dialog.locator(".activity-feed-row").first().waitFor();
+    assert.ok((await dialog.locator(".activity-feed-row h3").first().innerText()).includes(reply.body), "reopening starts at latest page");
+    assert.ok(requests.some(r => r.path === "/api/load_activity_counts"), "badge has an independent count query");
+    assert.equal(requests.some(r => r.path === "/api/load_activity_messages"), false);
+    assert.deepEqual(errors, []);
+    await context.close();
+    console.log(`PASS ${width}px: All/Threads read agent reply, Unread semantics, more than 120 read/unread items`);
   }
 } finally {
-  await browser?.close(); for (const client of clients) client.end(); await new Promise(done => api.close(done));
+  await browser?.close();
+  for (const client of clients) client.end();
+  api.closeAllConnections();
+  await new Promise(done => api.close(done));
 }
