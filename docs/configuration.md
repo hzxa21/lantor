@@ -17,6 +17,7 @@ also appear in [`.env.example`](../.env.example).
 | --- | --- | --- |
 | `LANTOR_WEB_PUBLIC_URL` | derived from `LANTOR_WEB_BIND` | Public base URL Lantor uses when generating links that point at itself. Set this to the HTTPS URL when using Tailscale Serve or an authenticated Cloudflare Tunnel. |
 | `LANTOR_WEB_DIST` | auto-detected `dist/` next to the repo or current working directory | Override the static web bundle directory served by the desktop process. Useful when running a packaged build from a custom location. |
+| `LANTOR_FILE_ROOTS` | agent working directories and backend launch directory only | Additional directories allowed for file previews and downloads; OS path-list separator. See Local file links below. |
 
 ## Attachments
 
@@ -35,3 +36,23 @@ also appear in [`.env.example`](../.env.example).
 - Agent-local environment such as `LANTOR_AGENT_ID`, `LANTOR_RUN_ID`,
   `LANTOR_CONTEXT_TOOL`, and `LANTOR_WORK_ITEM_*` is injected into agent
   subprocesses by the supervisor and is not meant to be set by users.
+
+## Local file links in the Web UI
+
+Absolute file links and `file://` links in messages open a Lantor preview page.
+Markdown is rendered; source files show line numbers and support `:42`,
+`:42:5`, and `#L42` references. Downloads return the complete file as an
+attachment; previews are limited to 256 KiB. Non-text files are download-only.
+
+The backend permits files within configured agent working directories and its
+own launch working directory. To include additional project directories, set
+`LANTOR_FILE_ROOTS` in the backend service environment, using the OS path-list
+separator (colon on Linux/macOS), for example
+`LANTOR_FILE_ROOTS=/srv/projects/app:/srv/reports`. Restart the backend after
+changing the environment. Missing roots are ignored; `/` is never an allowed
+root. Canonical paths are checked, including symlink targets. Files outside
+these roots show an error and can instead be shared as attachments.
+
+The preview and download endpoints use the same network access boundary as the
+rest of the Web API; keep the service behind the access controls described in
+`web-access.md`. Desktop file links continue to use the system opener.

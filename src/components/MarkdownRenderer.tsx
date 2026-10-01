@@ -13,10 +13,13 @@ import {
 } from "react";
 import ReactMarkdown, { defaultUrlTransform, type Components } from "react-markdown";
 import remarkGfm from "remark-gfm";
+import { fromMarkdown } from "mdast-util-from-markdown";
 import type { PluggableList } from "unified";
 import { attachmentAssetUrl, isTauriRuntime, openExternalUrl, opensLinksNatively } from "../apiClient";
 import { splitStableMarkdownBlocks } from "../markdown-blocks";
 import { openAttachmentSheet, usesAttachmentSheet } from "../attachment-sheet";
+import { localFilePreviewUrl, localFileTarget } from "../local-file-links";
+import { copyText } from "../clipboard";
 import {
   MESSAGE_REFERENCE_PATTERN,
   type ResolvedMessageReference,
@@ -57,14 +60,9 @@ export type MessageMarkdownProps = {
   streaming?: boolean;
   /** Channel whose bound GitHub repository resolves bare `#123` references. */
   channelId?: string;
+  localFileBasePath?: string;
 };
 
-const INLINE_CODE_SPLIT = /(`[^`\n]*(?:`|$))/g;
-// A Markdown link or image already names its target, so a `#channel`,
-// `@agent` or `task #1` in its label stays text: linking it would nest one
-// link in another and break both, leaving the raw URL on screen.
-const MARKDOWN_LINK_SPLIT = /(!?\[[^\]\n]*\]\([^)\n]*\))/g;
-const FENCE_SPLIT = /((?:^|\n)```[\s\S]*?(?:\n```|$))/g;
 const LOCAL_ENTITY_PATH_PREFIX = "/lantor/";
 const tableScrollPositions = new Map<string, number>();
 const defaultRemarkPlugins: PluggableList = [remarkGfm];
@@ -98,20 +96,26 @@ function linkifyPlainText(value: string) {
 }
 
 function linkifyMessageBody(body: string) {
-  return body
-    .split(FENCE_SPLIT)
-    .map((segment) => {
-      if (segment.startsWith("```") || segment.startsWith("\n```")) return segment;
-      return segment
-        .split(INLINE_CODE_SPLIT)
-        .map((inlineSegment) => inlineSegment.startsWith("`") ? inlineSegment : inlineSegment
-          .split(MARKDOWN_LINK_SPLIT)
-          // Odd indices are the links the split captured.
-          .map((part, index) => index % 2 ? part : linkifyPlainText(part))
-          .join(""))
-        .join("");
-    })
-    .join("");
+  // Do not turn @handles or #L42 inside existing link destinations into
+  // nested Markdown links. Preserve source spelling, including escaped paths.
+  const protectedRanges: [number, number][] = [];
+  function visit(node: ReturnType<typeof fromMarkdown> | ReturnType<typeof fromMarkdown>["children"][number]) {
+    if (["link", "image", "definition", "inlineCode", "code", "html"].includes(node.type)) {
+      const start = node.position?.start.offset;
+      const end = node.position?.end.offset;
+      if (start !== undefined && end !== undefined) protectedRanges.push([start, end]);
+    } else if ("children" in node) {
+      node.children.forEach(visit);
+    }
+  }
+  visit(fromMarkdown(body));
+  let offset = 0;
+  let result = "";
+  for (const [start, end] of protectedRanges) {
+    result += linkifyPlainText(body.slice(offset, start)) + body.slice(start, end);
+    offset = end;
+  }
+  return result + linkifyPlainText(body.slice(offset));
 }
 
 function messageReferenceMarkdown(body: string) {
@@ -349,6 +353,7 @@ export function MarkdownRenderer({
   enableLantorLinks = true,
   attachments,
   streaming = false,
+  localFileBasePath,
   remarkPlugins = defaultRemarkPlugins,
   rehypePlugins,
   channelId,
@@ -427,16 +432,16 @@ export function MarkdownRenderer({
     }
     const isLocalLink = Boolean(href?.startsWith(LOCAL_ENTITY_PATH_PREFIX));
     const attachment = isLocalLink ? null : linkedAttachment(href, attachments);
-    // Browsers cannot reach host paths, so they get the snapshot instead.
+    const file = !attachment && !isTauriRuntime() && href ? localFileTarget(href, localFileBasePath) : null;
     const target = attachment && !isTauriRuntime()
       ? attachmentAssetUrl(attachment.storage_path, attachment.id)
-      : href;
+      : file ? localFilePreviewUrl(file) : href;
     return (
       <a
         {...props}
         href={target}
         className={isLocalLink ? "local-entity-link" : undefined}
-        target={isLocalLink ? undefined : "_blank"}
+        target={isLocalLink || href?.startsWith("#") ? undefined : "_blank"}
         rel={isLocalLink ? undefined : "noreferrer"}
         onPointerDown={isolateLinkEvent}
         onContextMenu={isolateLinkEvent}
@@ -445,7 +450,7 @@ export function MarkdownRenderer({
         {children}
       </a>
     );
-  }, [streamingReferenceStore, references, channels, handleOpenReference, messages, onLocalAgentLink, onOpenReference, sourceMessageId, attachments, githubReferences]);
+  }, [streamingReferenceStore, references, channels, handleOpenReference, messages, onLocalAgentLink, onOpenReference, sourceMessageId, attachments, localFileBasePath, githubReferences]);
 
   // While streaming long replies, freeze closed top-level blocks into memoized
   // chunks so each delta only linkifies and parses the growing tail. Once the

@@ -25,6 +25,7 @@ mod github;
 mod launch_agent;
 mod lifecycle_commands;
 mod macos_touch;
+mod local_files;
 mod message_store;
 mod models;
 mod owner_inbox;

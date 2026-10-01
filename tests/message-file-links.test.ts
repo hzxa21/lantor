@@ -36,10 +36,10 @@ test("browser local file links resolve to the message's snapshot attachments", (
     "/api/attachments/cn",
     "/api/attachments/pdf",
     "/api/attachments/pdf",
-    "/ws/out/missing.md",
+    "/file-preview?path=%2Fws%2Fout%2Fmissing.md",
     "https://example.com/report.pdf",
   ]);
-  assert.deepEqual(hrefs("[deck](</ws/out/meeting deck.pptx>)"), ["/ws/out/meeting%20deck.pptx"]);
+  assert.deepEqual(hrefs("[deck](</ws/out/meeting deck.pptx>)"), ["/file-preview?path=%2Fws%2Fout%2Fmeeting+deck.pptx"]);
 });
 
 
@@ -59,5 +59,11 @@ test("position links resolve the underlying snapshot and preserve encoded filena
 
 test("invalid position suffixes do not match an unrelated snapshot", () => {
   const paths = ["/ws/code.rs:0", "/ws/code.rs:0:5", "/ws/code.rs:4294967296:5", "/ws/code.rs#L0", "/ws/code.rs#L42-L0"];
-  assert.deepEqual(hrefs(paths.map((path) => `[file](${path})`).join(" "), [snapshot("code", "/ws/code.rs")]), paths);
+  assert.deepEqual(hrefs(paths.map((path) => `[file](${path})`).join(" "), [snapshot("code", "/ws/code.rs")]), [
+    "/file-preview?path=%2Fws%2Fcode.rs%3A0",
+    "/file-preview?path=%2Fws%2Fcode.rs%3A0%3A5",
+    "/file-preview?path=%2Fws%2Fcode.rs%3A4294967296%3A5",
+    "/file-preview?path=%2Fws%2Fcode.rs%23L0",
+    "/file-preview?path=%2Fws%2Fcode.rs%23L42-L0",
+  ]);
 });

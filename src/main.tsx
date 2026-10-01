@@ -1,6 +1,7 @@
 import { activeDialog } from "./dialog-layers";
 import { AppToast } from "./components/AppToast";
 import { AttachmentSheetHost } from "./components/AttachmentSheet";
+import { LocalFilePreview } from "./components/LocalFilePreview";
 import { UI_ERROR_EVENT } from "./ui-notice";
 import { reportClientCrash, watchWindowErrors } from "./crash-report";
 import {
@@ -6545,7 +6546,7 @@ const app = (
   <>
     <WebAppStatus />
     <AppErrorBoundary>
-      <App />
+      {!isTauriRuntime() && window.location.pathname === "/file-preview" ? <LocalFilePreview /> : <App />}
     </AppErrorBoundary>
   </>
 );

@@ -29,6 +29,7 @@
     "test:web-math": "node tests/web-math.e2e.mjs",
     "test:code-blocks": "node tests/code-blocks.e2e.mjs",
     "test:message-text": "node tests/message-text.e2e.mjs",
+    "test:local-file-preview": "node tests/local-file-preview.e2e.mjs",
     "test:message-rows": "node tests/message-rows.e2e.mjs",
     "test:expanded-message-press": "node tests/expanded-message-press.e2e.mjs",
     "test:channel-reading": "node tests/channel-reading-position.e2e.mjs",

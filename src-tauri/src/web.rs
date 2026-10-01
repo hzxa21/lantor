@@ -234,6 +234,8 @@ fn api_router(state: Arc<WebState>) -> Router {
         .route("/api/load_activity_feed", post(api_load_activity_feed))
         .route("/api/load_activity_counts", post(api_load_activity_counts))
         .route("/api/health", get(api_health))
+        .route("/api/local-file", get(api_local_file))
+        .route("/api/local-file/download", get(api_local_file_download))
         .route(
             "/api/bootstrap",
             get(api_bootstrap).layer(CompressionLayer::new()),
@@ -562,6 +564,65 @@ fn cloudflare_access_session_from_headers(
         email,
         logout_url: CLOUDFLARE_ACCESS_LOGOUT_URL.to_owned(),
     })
+}
+
+#[derive(Deserialize)]
+struct LocalFileQuery {
+    path: String,
+}
+
+async fn api_local_file(
+    State(state): State<Arc<WebState>>,
+    Query(query): Query<LocalFileQuery>,
+) -> Result<Response, Response> {
+    let roots = crate::local_files::allowed_roots(&state.pool)
+        .await
+        .map_err(api_error)?;
+    let (path, file) = crate::local_files::open_allowed_file(&query.path, &roots)
+        .await
+        .map_err(api_error)?;
+    let preview = crate::local_files::preview(path, file)
+        .await
+        .map_err(api_error)?;
+    Ok(([(header::CACHE_CONTROL, "no-store")], Json(preview)).into_response())
+}
+
+async fn api_local_file_download(
+    State(state): State<Arc<WebState>>,
+    Query(query): Query<LocalFileQuery>,
+) -> Result<Response, Response> {
+    let roots = crate::local_files::allowed_roots(&state.pool)
+        .await
+        .map_err(api_error)?;
+    let (path, file) = crate::local_files::open_allowed_file(&query.path, &roots)
+        .await
+        .map_err(api_error)?;
+    let name = path.file_name().unwrap_or_default().to_string_lossy();
+    let encoded: String = name
+        .as_bytes()
+        .iter()
+        .map(|b| format!("%{b:02X}"))
+        .collect();
+    let mut response =
+        axum::body::Body::from_stream(tokio_util::io::ReaderStream::new(file)).into_response();
+    let headers = response.headers_mut();
+    headers.insert(
+        header::CONTENT_TYPE,
+        HeaderValue::from_static("application/octet-stream"),
+    );
+    headers.insert(
+        header::CONTENT_DISPOSITION,
+        HeaderValue::from_str(&format!(
+            "attachment; filename=\"download\"; filename*=UTF-8''{encoded}"
+        ))
+        .map_err(|e| api_error(e.to_string()))?,
+    );
+    headers.insert(header::CACHE_CONTROL, HeaderValue::from_static("no-store"));
+    headers.insert(
+        header::X_CONTENT_TYPE_OPTIONS,
+        HeaderValue::from_static("nosniff"),
+    );
+    Ok(response)
 }
 
 async fn api_bootstrap(
@@ -1675,6 +1736,10 @@ fn api_error_status(status: StatusCode, message: String) -> Response {
 #[cfg(test)]
 #[path = "tests/web_static.rs"]
 mod static_tests;
+
+#[cfg(test)]
+#[path = "tests/web_local_files.rs"]
+mod local_file_tests;
 
 #[cfg(test)]
 #[path = "tests/bootstrap_recency.rs"]

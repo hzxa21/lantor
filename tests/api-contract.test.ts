@@ -13,9 +13,9 @@ function source(path: string) {
 
 test("shared API command contract matches the Axum routes", () => {
   const webSource = source("src-tauri/src/web.rs");
-  const infrastructureRoutes = new Set(["health", "events", "attachments", "avatars", "push"]);
+  const infrastructureRoutes = new Set(["health", "events", "attachments", "avatars", "push", "local-file"]);
   const routeCommands = Array.from(
-    webSource.matchAll(/\.route\(\s*"\/api\/([a-z_]+)/g),
+    webSource.matchAll(/\.route\(\s*"\/api\/([a-z_-]+)/g),
     (match) => match[1],
   ).filter((command) => !infrastructureRoutes.has(command));
 
