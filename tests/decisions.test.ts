@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 
-import { DecisionStore, deriveNeedsYou, formatIdle, STALLED_TASK_AFTER_MS } from "../src/decisions";
+import { DecisionStore, deriveNeedsYou, formatIdle, sortNeedsYou, STALLED_TASK_AFTER_MS } from "../src/decisions";
 import type { Decision, Task, ThreadActivity } from "../src/types";
 
 const NOW = Date.parse("2026-09-23T12:00:00.000Z");
@@ -56,6 +56,28 @@ test("needs-you tolerates bootstraps without decisions", () => {
   const result = deriveNeedsYou(undefined, [], [], NOW);
   assert.equal(result.count, 0);
   assert.equal(STALLED_TASK_AFTER_MS, 3 * 24 * 3_600_000);
+});
+
+test("needs-you sort uses decision creation and latest task activity without mutating groups", () => {
+  const older = decision("old", "open", 5);
+  // Different offsets must be compared as instants, not text.
+  older.created_at = "2026-09-23T09:00:00+02:00";
+  const source = deriveNeedsYou([older, decision("new", "open", 4)], [
+    task(1, "in_review", 30), task(2, "in_review", 10),
+    task(3, "in_progress", 100), task(4, "todo", 200),
+  ], [activity("root-1", 1)], NOW);
+  const before = structuredClone(source);
+  const newest = sortNeedsYou(source, "newest");
+  assert.deepEqual(newest.decisions.map(item => item.id), ["new", "old"]);
+  assert.deepEqual(newest.reviews.map(item => item.task.number), [1, 2], "thread reply makes older task recent");
+  assert.deepEqual(newest.stalled.map(item => item.task.number), [3, 4]);
+  const oldest = sortNeedsYou(source, "oldest");
+  assert.deepEqual(oldest.decisions.map(item => item.id), ["old", "new"]);
+  assert.deepEqual(oldest.reviews.map(item => item.task.number), [2, 1]);
+  assert.deepEqual(oldest.stalled.map(item => item.task.number), [4, 3]);
+  assert.equal(newest.count, source.count);
+  assert.equal(oldest.count, source.count);
+  assert.deepEqual(source, before);
 });
 
 test("idle labels switch from hours to days", () => {

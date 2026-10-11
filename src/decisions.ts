@@ -68,6 +68,23 @@ export type NeedsYou = {
   count: number;
 };
 
+export type NeedsYouSortOrder = "oldest" | "newest";
+
+/** Sort each group without changing membership, badge counts, or source arrays. */
+export function sortNeedsYou(items: NeedsYou, order: NeedsYouSortOrder): NeedsYou {
+  const direction = order === "newest" ? -1 : 1;
+  const compare = (left: string, right: string) => direction * (Date.parse(left) - Date.parse(right));
+  const compareTasks = (left: NeedsYouTask, right: NeedsYouTask) =>
+    compare(left.lastActivityAt, right.lastActivityAt) || left.task.id.localeCompare(right.task.id);
+  return {
+    ...items,
+    decisions: [...items.decisions].sort((left, right) =>
+      compare(left.created_at, right.created_at) || left.id.localeCompare(right.id)),
+    reviews: [...items.reviews].sort(compareTasks),
+    stalled: [...items.stalled].sort(compareTasks),
+  };
+}
+
 function latestTimestamp(...values: (string | null | undefined)[]) {
   let latest: string | null = null;
   let latestTime = -Infinity;

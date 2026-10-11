@@ -22,7 +22,7 @@ import {
   type ReactNode,
   type TouchEvent as ReactTouchEvent,
 } from "react";
-import { formatIdle, type NeedsYou } from "../decisions";
+import { formatIdle, sortNeedsYou, type NeedsYouSortOrder, type NeedsYou } from "../decisions";
 import type { FleetEntry, FleetSnapshot } from "../fleet-status";
 import { useMobileViewport } from "../hooks/useMobileViewport";
 import { isDomImeComposing, isEditableTarget } from "../input-utils";
@@ -62,6 +62,16 @@ import { AgentAvatar } from "./AgentAvatar";
 import { DecisionCard } from "./DecisionCard";
 import { DialogHeader } from "./DialogHeader";
 import { DialogSurface } from "./DialogSurface";
+
+const SORT_STORAGE_KEY = "lantor:needs-you-sort-order";
+
+function readSortOrder(): NeedsYouSortOrder {
+  try {
+    return localStorage.getItem(SORT_STORAGE_KEY) === "newest" ? "newest" : "oldest";
+  } catch {
+    return "oldest";
+  }
+}
 
 type NeedsYouModalProps = {
   open: boolean;
@@ -912,6 +922,7 @@ export function NeedsYouModal({
 }: NeedsYouModalProps) {
   // Hide a row as soon as Done / Send back is clicked; it returns if the update fails.
   const [completing, setCompleting] = useState<ReadonlySet<string>>(() => new Set());
+  const [sortOrder, setSortOrder] = useState<NeedsYouSortOrder>(readSortOrder);
   const [filter, setFilter] = useState<TriageFilter>("all");
   const [activeIndex, setActiveIndex] = useState(0);
   const [deferredIds, setDeferredIds] = useState<string[]>([]);
@@ -965,14 +976,14 @@ export function NeedsYouModal({
 
   const rawDeckItems = useMemo(
     () => deriveTriageItems({
-      needsYou,
+      needsYou: sortNeedsYou(needsYou, sortOrder),
       agents,
       messages,
       threadActivities,
       artifacts,
       completingTaskIds: completing,
     }),
-    [needsYou, agents, messages, threadActivities, artifacts, completing],
+    [needsYou, sortOrder, agents, messages, threadActivities, artifacts, completing],
   );
 
   const orderedItems = useMemo(
@@ -1224,8 +1235,22 @@ export function NeedsYouModal({
     }
   };
 
-  const desktopHeaderActions = !empty && !mobileViewport && hasMultipleKinds
-    ? renderFilterPills("triage-filters")
+  const sortControl = (
+    <label className="needs-you-sort">
+      <span>Sort</span>
+      <select value={sortOrder} onChange={(event) => {
+        const value = event.target.value === "newest" ? "newest" : "oldest";
+        setSortOrder(value);
+        setActiveIndex(0);
+        try { localStorage.setItem(SORT_STORAGE_KEY, value); } catch { /* Keep the in-memory choice. */ }
+      }}>
+        <option value="oldest">Oldest first</option>
+        <option value="newest">Newest first</option>
+      </select>
+    </label>
+  );
+  const desktopHeaderActions = !empty && !mobileViewport
+    ? <>{hasMultipleKinds && renderFilterPills("triage-filters")}{sortControl}</>
     : undefined;
 
   return (
@@ -1251,6 +1276,7 @@ export function NeedsYouModal({
         onPointerDownCapture={handleModalPointerDownCapture}
         onPointerMoveCapture={handleModalPointerMoveCapture}
       >
+        {!empty && mobileViewport && sortControl}
         {empty && (
           <div className="triage-all-clear">
             <span className="triage-all-clear-icon" aria-hidden="true">
