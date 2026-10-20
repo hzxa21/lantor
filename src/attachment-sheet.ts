@@ -1,5 +1,5 @@
 import { useSyncExternalStore } from "react";
-import { isTauriRuntime } from "./apiClient";
+import { attachmentAssetUrl, isTauriRuntime } from "./apiClient";
 import { isStandaloneDisplay } from "./display-mode";
 import type { MessageAttachment } from "./types";
 
@@ -76,7 +76,7 @@ export type AttachmentPreviewKind = "image" | "video" | "audio" | "markdown" | "
 export const TEXT_PREVIEW_LIMIT_BYTES = 512 * 1024;
 
 const MARKDOWN_EXTENSION = /\.(md|markdown|mdx)$/i;
-const TEXT_EXTENSION = /\.(txt|log|csv|tsv|json|jsonl|ya?ml|toml|ini|xml|diff|patch|sql|sh|py|rs|ts|tsx|js|jsx|mjs|css|html?)$/i;
+const TEXT_EXTENSION = /\.(txt|log|csv|tsv|json|jsonl|ya?ml|toml|ini|xml|diff|patch|sql|sh|py|rs|ts|tsx|js|jsx|mjs|css|html?|bash|zsh|c|h|cpp|hpp|cc|go|java|rb|kt|swift|scala|lua|r|vue|svelte|cjs)$/i;
 const TEXT_APPLICATION_TYPES = new Set([
   "application/json",
   "application/x-ndjson",
@@ -103,6 +103,38 @@ export function attachmentPreviewKind(attachment: Pick<MessageAttachment, "mime_
     || ((type === "" || type === "application/octet-stream") && TEXT_EXTENSION.test(name));
   if (!text || attachment.size_bytes > TEXT_PREVIEW_LIMIT_BYTES) return "none";
   return markdown ? "markdown" : "text";
+}
+
+/** Readable files use the reader on desktop browsers too. */
+export function shouldOpenAttachmentSheet(attachment: Pick<MessageAttachment, "mime_type" | "original_name" | "size_bytes">) {
+  return usesAttachmentSheet() || isTextAttachment(attachment);
+}
+
+export function isTextAttachment(attachment: Pick<MessageAttachment, "mime_type" | "original_name">) {
+  const kind = attachmentPreviewKind({ ...attachment, size_bytes: 0 });
+  return kind === "text" || kind === "markdown";
+}
+
+/** New cache key for text headers fixed after immutable URLs were already cached. */
+export function attachmentFileUrl(attachment: MessageAttachment) {
+  const url = attachment.local_url ?? attachmentAssetUrl(attachment.storage_path, attachment.id);
+  return !attachment.local_url && !isTauriRuntime() && isTextAttachment(attachment)
+    ? `${url}?v=text-v2` : url;
+}
+
+export function decodeAttachmentText(bytes: ArrayBuffer, mimeType: string): string {
+  const data = new Uint8Array(bytes);
+  const declared = /(?:^|;)\s*charset\s*=\s*"?([^;"\s]+)/i.exec(mimeType)?.[1];
+  // Honor explicit metadata and Unicode BOMs. Never silently replace invalid
+  // bytes with replacement characters and present corrupted text as a preview.
+  const encoding = declared ?? (data[0] === 0xff && data[1] === 0xfe ? "utf-16le"
+    : data[0] === 0xfe && data[1] === 0xff ? "utf-16be" : "utf-8");
+  try {
+    const text = new TextDecoder(encoding, { fatal: true }).decode(data);
+    if (text.includes("\0")) throw new Error("Binary content");
+    return text;
+  }
+  catch { throw new Error(`Cannot decode this file as ${encoding}. Download the original to open it with its encoding.`); }
 }
 
 export function triggerBrowserDownload(url: string, filename: string) {

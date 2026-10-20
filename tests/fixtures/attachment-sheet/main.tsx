@@ -17,6 +17,8 @@ const attachments = [
   attachment("markdown", "implementation.md", "text/markdown", 46, "/ws/out/implementation.md"),
   attachment("pdf", "report.pdf", "application/pdf", 1200, "/ws/out/report.pdf"),
   attachment("image", "chart.svg", "image/svg+xml", 140),
+  attachment("source", "example.rs", "application/octet-stream", 200),
+  attachment("invalid", "legacy.txt", "text/plain", 2),
   attachment("flaky", "flaky.txt", "text/plain", 11),
 ];
 

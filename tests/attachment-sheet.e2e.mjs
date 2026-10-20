@@ -8,7 +8,7 @@ import { build, preview } from "vite";
 import react from "@vitejs/plugin-react";
 import { chromium, devices, webkit } from "playwright";
 
-const markdown = "# Deploy notes\n\nThe switch completed cleanly.\n";
+const markdown = "# Deploy notes\n\n中文说明：源码审阅。\n\n| 文件 | 状态 |\n| --- | --- |\n| main.rs | 已验证 |\n\nThe switch completed cleanly.\n";
 // Must match exportedSvg in the fixture.
 const exportedSvg = '<svg xmlns="http://www.w3.org/2000/svg" width="240" height="120"><rect width="240" height="120" fill="navy"/></svg>';
 // The desktop app: invoke() goes to Rust, which writes into Downloads.
@@ -27,6 +27,8 @@ const files = {
   markdown: { type: "text/markdown", body: Buffer.from(markdown) },
   pdf: { type: "application/pdf", body: Buffer.concat([Buffer.from("%PDF-1.4\n"), Buffer.alloc(1191, 32)]) },
   image: { type: "image/svg+xml", body: Buffer.from('<svg xmlns="http://www.w3.org/2000/svg" width="320" height="160"><rect width="320" height="160" fill="teal"/></svg>') },
+  source: { type: "application/octet-stream", body: Buffer.from('fn main() {\n    println!("你好，世界");\n    // <script>window.__unsafe = true</script>\n}\n') },
+  invalid: { type: "text/plain", body: Buffer.from([0xff, 0x80]) },
   flaky: { type: "text/plain", body: Buffer.from("hello world") },
 };
 const standalone = ({ share = true } = {}) => `
@@ -49,8 +51,9 @@ try {
   await build(config);
   server = await preview({ ...config, preview: { host: "127.0.0.1", port: 0, strictPort: true } });
   const fixtureUrl = `http://127.0.0.1:${server.httpServer.address().port}/`;
-  const engines = { chromium: [chromium, { viewport: { width: 1280, height: 900 } }], webkit: [webkit, devices["iPhone 14"]] };
+  const engines = { chromium: [chromium, { viewport: { width: 1280, height: 900 } }], "chromium-mobile": [chromium, devices["iPhone 14"]], webkit: [webkit, devices["iPhone 14"]] };
   for (const [name, [engine, device]] of Object.entries(engines)) {
+    if (process.env.LANTOR_BROWSER_ENGINES && !process.env.LANTOR_BROWSER_ENGINES.split(",").includes(name)) continue;
     browser = await engine.launch();
     let flakyHealthy = false;
     async function open(contextOptions, initScript) {
@@ -95,7 +98,7 @@ try {
       const notes = sheet(page, "implementation.md");
       await notes.getByRole("heading", { name: "Deploy notes" }).waitFor();
       await notes.getByRole("button", { name: "Share" }).click();
-      assert.deepEqual(await shared(page, 1), [{ name: "implementation.md", type: "text/markdown", size: markdown.length, text: markdown }]);
+      assert.deepEqual(await shared(page, 1), [{ name: "implementation.md", type: "text/markdown", size: Buffer.byteLength(markdown), text: markdown }]);
       if (process.env.LANTOR_UI_SCREENSHOTS) {
         await mkdir(process.env.LANTOR_UI_SCREENSHOTS, { recursive: true });
         await page.screenshot({ path: join(process.env.LANTOR_UI_SCREENSHOTS, `sheet-markdown-${name}.png`) });
@@ -214,13 +217,39 @@ try {
       await context.close();
     }
 
-    // Ordinary browser tabs keep opening files in a new tab.
+    // Ordinary browser tabs open readable attachments in the reader too.
     if (name === "chromium") {
-      const { context, page } = await open({ acceptDownloads: true });
-      const [popup] = await Promise.all([context.waitForEvent("page"), page.getByRole("link", { name: "Open implementation.md", exact: true }).click()]);
-      assert.equal(new URL(popup.url()).pathname, "/api/attachments/markdown");
-      assert.equal(await sheet(page, "implementation.md").count(), 0);
-      await popup.close();
+      const { context, page, errors } = await open({ acceptDownloads: true });
+      await page.getByRole("link", { name: "Open implementation.md", exact: true }).click();
+      const notes = sheet(page, "implementation.md");
+      await notes.getByRole("heading", { name: "Deploy notes" }).waitFor();
+      assert.ok((await notes.textContent()).includes("中文说明：源码审阅。"));
+      await notes.getByRole("button", { name: "Copy", exact: true }).click();
+      await notes.getByRole("status").filter({ hasText: "Copied source" }).waitFor();
+      await notes.getByRole("button", { name: "Source", exact: true }).click();
+      await notes.getByLabel("File source").waitFor();
+      assert.ok((await notes.getByLabel("File source").textContent()).includes("# Deploy notes"));
+      await notes.getByRole("button", { name: "Wrap", exact: true }).click();
+      assert.equal(await notes.getByRole("button", { name: "Wrap", exact: true }).getAttribute("aria-pressed"), "true");
+      const [original] = await Promise.all([page.waitForEvent("download"), notes.getByRole("button", { name: "Download", exact: true }).click()]);
+      assert.equal(await readFile(await original.path(), "utf8"), markdown);
+      await notes.getByRole("button", { name: "Preview", exact: true }).click();
+      if (process.env.LANTOR_UI_SCREENSHOTS) await page.screenshot({ path: join(process.env.LANTOR_UI_SCREENSHOTS, "reader-desktop-markdown.png") });
+      await notes.getByRole("button", { name: "Close", exact: true }).click();
+      await page.getByRole("link", { name: "Open example.rs", exact: true }).click();
+      const code = sheet(page, "example.rs");
+      await code.getByLabel("File source").waitFor();
+      assert.ok((await code.textContent()).includes("你好，世界"));
+      assert.equal(await page.evaluate(() => window.__unsafe), undefined);
+      assert.equal(await code.locator(".attachment-line-number").count(), 5);
+      if (process.env.LANTOR_UI_SCREENSHOTS) await page.screenshot({ path: join(process.env.LANTOR_UI_SCREENSHOTS, "reader-desktop-source.png") });
+      await code.getByRole("button", { name: "Close", exact: true }).click();
+      await page.getByRole("link", { name: "Open legacy.txt", exact: true }).click();
+      const legacy = sheet(page, "legacy.txt");
+      await legacy.getByRole("alert").filter({ hasText: "Cannot decode" }).waitFor();
+      assert.equal(await legacy.getByRole("button", { name: "Download", exact: true }).isEnabled(), true);
+      await legacy.getByRole("button", { name: "Close", exact: true }).click();
+      assert.deepEqual(errors, []);
       // A generated export still previews first, then downloads the exact bytes.
       await page.getByRole("button", { name: "Export thread SVG", exact: true }).click();
       const exported = sheet(page, "thread-ui-review.svg");
@@ -231,7 +260,7 @@ try {
       await context.close();
     }
 
-    console.log(`${name}: standalone card/download/link/lightbox/generated SVG open the in-app sheet, share exact bytes, close via button/Escape/back, retry after errors, download fallback without Web Share, desktop app saves generated files natively, browser tabs unchanged and preview generated files before download`);
+    console.log(`${name}: standalone card/download/link/lightbox/generated SVG open the in-app sheet, share exact bytes, close via button/Escape/back, retry after errors, download fallback without Web Share, desktop app saves generated files natively, browser tabs preview Chinese Markdown/source and download exact bytes`);
     await browser.close(); browser = null;
   }
 } finally {

@@ -4,6 +4,8 @@ import { type MouseEvent, type PointerEvent, useEffect, useState } from "react";
 import { Download, FileText, Image } from "lucide-react";
 import { attachmentAssetUrl, downloadAttachment, isTauriRuntime, openExternalUrl, revealInFileManager } from "../apiClient";
 import {
+  attachmentFileUrl,
+  shouldOpenAttachmentSheet,
   displaySavedPath,
   openAttachmentSheet,
   revealActionLabel,
@@ -38,7 +40,7 @@ function errorMessage(error: unknown) {
 }
 
 async function openStoredAttachment(event: MouseEvent<HTMLAnchorElement>, attachment: MessageAttachment, onNotice: (notice: Omit<DownloadNotice, "id">) => void) {
-  if (usesAttachmentSheet()) {
+  if (shouldOpenAttachmentSheet(attachment) && !event.metaKey && !event.ctrlKey && !event.shiftKey && !event.altKey) {
     event.preventDefault();
     openAttachmentSheet(attachment);
     return;
@@ -81,7 +83,7 @@ async function downloadStoredAttachment(
     return;
   }
   triggerBrowserDownload(
-    attachment.local_url ?? attachmentAssetUrl(attachment.storage_path, attachment.id),
+    attachmentFileUrl(attachment),
     attachment.original_name,
   );
 }
@@ -136,7 +138,7 @@ export function MessageAttachments({ attachments, showImageThumbnails }: Message
             replaced by persisted ones with new ids, and a stable key keeps the
             tile (and its painted image) mounted instead of reloading it. */}
         {attachments.map((attachment, index) => {
-          const src = attachment.local_url ?? attachmentAssetUrl(attachment.storage_path, attachment.id);
+          const src = attachmentFileUrl(attachment);
           const isImage = attachment.mime_type.startsWith("image/");
           if (isImage) {
             return (

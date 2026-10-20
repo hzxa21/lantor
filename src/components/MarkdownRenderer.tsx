@@ -15,11 +15,10 @@ import ReactMarkdown, { defaultUrlTransform, type Components } from "react-markd
 import remarkGfm from "remark-gfm";
 import { fromMarkdown } from "mdast-util-from-markdown";
 import type { PluggableList } from "unified";
-import { attachmentAssetUrl, isTauriRuntime, openExternalUrl, opensLinksNatively } from "../apiClient";
+import { isTauriRuntime, openExternalUrl, opensLinksNatively } from "../apiClient";
 import { splitStableMarkdownBlocks } from "../markdown-blocks";
-import { openAttachmentSheet, usesAttachmentSheet } from "../attachment-sheet";
+import { attachmentFileUrl, openAttachmentSheet, shouldOpenAttachmentSheet } from "../attachment-sheet";
 import { localFilePreviewUrl, localFileTarget } from "../local-file-links";
-import { copyText } from "../clipboard";
 import {
   MESSAGE_REFERENCE_PATTERN,
   type ResolvedMessageReference,
@@ -225,7 +224,7 @@ function handleLinkClick(
   attachment: MessageAttachment | null,
 ) {
   event.stopPropagation();
-  const opensInSheet = Boolean(attachment && usesAttachmentSheet());
+  const opensInSheet = Boolean(attachment && shouldOpenAttachmentSheet(attachment) && !event.metaKey && !event.ctrlKey && !event.shiftKey && !event.altKey);
   // Browsers follow the link's own target="_blank" (see opensLinksNatively).
   if (!isLocalLink && href && event.detail <= 1 && !opensInSheet && opensLinksNatively()) return;
   event.preventDefault();
@@ -434,7 +433,7 @@ export function MarkdownRenderer({
     const attachment = isLocalLink ? null : linkedAttachment(href, attachments);
     const file = !attachment && !isTauriRuntime() && href ? localFileTarget(href, localFileBasePath) : null;
     const target = attachment && !isTauriRuntime()
-      ? attachmentAssetUrl(attachment.storage_path, attachment.id)
+      ? attachmentFileUrl(attachment)
       : file ? localFilePreviewUrl(file) : href;
     return (
       <a

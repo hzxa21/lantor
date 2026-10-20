@@ -4179,8 +4179,23 @@ mark {
   background: var(--bg-panel);
 }
 
-/* File names stay on one line; the subtitle carries type and size. */
-.attachment-sheet-head h2 {
+.modal-card.attachment-sheet-reader {
+  width: min(1100px, calc(100vw - 64px));
+  height: min(860px, calc(100dvh - 64px));
+}
+
+.attachment-sheet-head {
+  min-width: 0;
+}
+
+.attachment-sheet-title {
+  display: grid;
+  min-width: 0;
+  gap: 2px;
+}
+
+.attachment-sheet-head h2,
+.attachment-sheet-title h3 {
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
@@ -4306,6 +4321,67 @@ mark {
   overflow-wrap: anywhere;
 }
 
+.attachment-reader-toolbar {
+  position: sticky;
+  top: -20px;
+  z-index: 1;
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin: -4px 0 20px;
+  padding: 12px 0;
+  background: var(--bg-panel);
+  border-bottom: 1px solid var(--border-default);
+}
+.attachment-reader-toolbar button {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  min-height: 32px;
+  padding: 6px 12px;
+  border-radius: 8px;
+  color: var(--ink-secondary);
+  background: var(--bg-control);
+}
+.attachment-reader-toolbar button[aria-pressed="true"] {
+  color: var(--accent);
+  background: var(--bg-selected-soft);
+}
+.attachment-reader-tabs { display: flex; gap: 4px; }
+.attachment-reader-count { margin-right: auto; color: var(--muted); font-size: var(--type-size-meta); }
+.attachment-sheet-markdown {
+  max-width: 78ch;
+  margin: 0 auto;
+  padding: 12px 20px 40px;
+  line-height: 1.8;
+}
+.attachment-sheet-markdown .markdown-body { font-size: var(--type-size-message); }
+.attachment-sheet-markdown .markdown-body h1 { font-size: 1.8em; line-height: 1.3; margin-bottom: 24px; }
+.attachment-sheet-markdown .markdown-body h2 { margin-top: 32px; padding-bottom: 10px; border-bottom: 1px solid var(--border-default); }
+.attachment-source {
+  overflow: auto;
+  border: 1px solid var(--border-default);
+  border-radius: 10px;
+  padding: 12px 0;
+  background: var(--bg-panel-strong);
+  font-size: var(--type-size-body);
+  line-height: 1.8;
+  tab-size: 4;
+}
+.attachment-source-line { display: flex; width: max-content; min-width: 100%; }
+.attachment-line-number {
+  flex: 0 0 5em;
+  padding-right: 1.5em;
+  color: var(--ink-tertiary);
+  text-align: right;
+  user-select: none;
+  font-family: var(--font-mono);
+}
+.attachment-source-line code { display: block; padding-right: 20px; white-space: pre; font-family: var(--font-mono); }
+.attachment-source.wrap .attachment-source-line { width: 100%; }
+.attachment-source.wrap code { min-width: 0; white-space: pre-wrap; overflow-wrap: anywhere; }
+
 @media (max-width: 760px) {
   .modal-backdrop:has(.attachment-sheet) {
     padding: calc(8px + env(safe-area-inset-top)) 8px calc(8px + env(safe-area-inset-bottom));
@@ -4318,6 +4394,9 @@ mark {
     max-height: 100%;
   }
 
+  .attachment-sheet-markdown { padding: 8px 2px 28px; }
+  .attachment-reader-toolbar { top: -14px; }
+  .attachment-line-number { flex-basis: 3.5em; padding-right: 1em; }
   .attachment-sheet .modal-body {
     max-height: none;
     padding: 14px;

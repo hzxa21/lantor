@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { attachmentPreviewKind, displaySavedPath, revealActionLabel, TEXT_PREVIEW_LIMIT_BYTES } from "../src/attachment-sheet";
+import { attachmentPreviewKind, decodeAttachmentText, isTextAttachment, displaySavedPath, revealActionLabel, TEXT_PREVIEW_LIMIT_BYTES } from "../src/attachment-sheet";
 
 const kind = (mime_type: string, original_name: string, size_bytes = 1024) =>
   attachmentPreviewKind({ mime_type, original_name, size_bytes });
@@ -37,4 +37,19 @@ test("desktop saves report the full location and how to reveal it", () => {
   assert.equal(revealActionLabel("Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/605.1.15"), "Show in Finder");
   assert.equal(revealActionLabel("Mozilla/5.0 (Windows NT 10.0; Win64; x64)"), "Show in Explorer");
   assert.equal(revealActionLabel("Mozilla/5.0 (X11; Linux x86_64)"), "Show in folder");
+});
+
+test("source files use the reader even with generic MIME metadata", () => {
+  for (const name of ["main.go", "main.cpp", "header.hpp", "App.java", "script.rb", "component.vue", "source.rs"]) {
+    assert.equal(kind("application/octet-stream", name), "text");
+    assert.equal(isTextAttachment({ mime_type: "application/octet-stream", original_name: name }), true);
+  }
+});
+
+test("reader decodes UTF-8 and declared legacy encodings without silent corruption", () => {
+  const utf8 = new TextEncoder().encode("# 中文报告");
+  assert.equal(decodeAttachmentText(utf8.buffer, "text/markdown"), "# 中文报告");
+  assert.equal(decodeAttachmentText(new Uint8Array([0xd6, 0xd0, 0xce, 0xc4]).buffer, "text/plain; charset=gbk"), "中文");
+  assert.equal(decodeAttachmentText(new Uint8Array([0xff, 0xfe, 0x2d, 0x4e]).buffer, "text/plain"), "中");
+  assert.throws(() => decodeAttachmentText(new Uint8Array([0xff]).buffer, "text/plain"), /Cannot decode/);
 });
