@@ -6,7 +6,8 @@ use serde::Deserialize;
 use serde_json::Value;
 
 use super::{
-    parse_json, run_github_cli, GithubPullRequestCli, GithubRepositoryBinding, GithubStatusCheckCli,
+    parse_json, run_github_read_cli, GithubPullRequestCli, GithubRepositoryBinding,
+    GithubStatusCheckCli,
 };
 use crate::app::CommandResult;
 
@@ -138,7 +139,7 @@ pub(super) async fn load_linked_pull_requests(
     binding: &GithubRepositoryBinding,
     numbers: &[i64],
 ) -> CommandResult<Vec<GithubPullRequestCli>> {
-    load_linked_pull_requests_with(binding, numbers, run_github_cli).await
+    load_linked_pull_requests_with(binding, numbers, run_github_read_cli).await
 }
 
 async fn load_linked_pull_requests_with<F, Fut>(

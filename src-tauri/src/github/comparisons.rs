@@ -10,7 +10,7 @@ use uuid::Uuid;
 
 use super::{
     load_cached_review_requests, load_github_binding, load_resource_links, parse_json,
-    run_github_cli, GithubPullRequestSnapshot, GithubRepositoryBinding, GithubResourceLink,
+    run_github_read_cli, GithubPullRequestSnapshot, GithubRepositoryBinding, GithubResourceLink,
     PULL_REQUEST_RESOURCE_KIND,
 };
 use crate::app::{to_string, CommandResult};
@@ -160,7 +160,7 @@ pub(crate) async fn load_github_commits_ahead(
         previous_head_sha,
         head_sha,
         || async {
-            let output = run_github_cli(vec![
+            let output = run_github_read_cli(vec![
                 "api".to_owned(),
                 format!(
                     "repos/{}/compare/{}...{}",

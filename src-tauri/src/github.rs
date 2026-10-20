@@ -6,8 +6,8 @@ use std::{
 
 use serde::{Deserialize, Serialize};
 use sqlx::{Row, SqlitePool};
-use tokio::process::Command;
 use uuid::Uuid;
+use tokio::process::Command;
 
 use crate::{
     agent_profile::DEFAULT_OWNER_DISPLAY_NAME,
@@ -16,6 +16,7 @@ use crate::{
     ui_notifications::{enqueue_ui_event_in_tx, UiEvent},
 };
 
+mod cli;
 mod comparisons;
 mod inbox;
 mod inbox_details;
@@ -35,6 +36,8 @@ pub(crate) use references::{
     load_agent_github_reference_lines, load_github_references, set_github_reference_alias,
     GithubReferences,
 };
+
+use cli::run_github_read_cli;
 
 pub(crate) use comparisons::{
     load_github_commits_ahead, load_github_review_comparisons, GithubReviewComparisons,
@@ -549,7 +552,7 @@ fn parse_json<T: for<'de> Deserialize<'de>>(bytes: &[u8], context: &str) -> Comm
 }
 
 pub(crate) async fn github_account() -> CommandResult<GithubAccount> {
-    let output = run_github_cli(vec![
+    let output = run_github_read_cli(vec![
         "api".to_owned(),
         "user".to_owned(),
         "--jq".to_owned(),
@@ -574,7 +577,7 @@ async fn resolve_github_repository(repository: &str) -> CommandResult<GithubRepo
     if repository.is_empty() {
         return Err("GitHub repository is required".to_owned());
     }
-    let output = run_github_cli(vec![
+    let output = run_github_read_cli(vec![
         "repo".to_owned(),
         "view".to_owned(),
         repository.to_owned(),
@@ -785,7 +788,7 @@ async fn search_review_requests(
     binding: &GithubRepositoryBinding,
 ) -> CommandResult<Vec<GithubPullRequestCli>> {
     collect_review_request_pages(move |updated_at_or_before| async move {
-        let output = run_github_cli(vec![
+        let output = run_github_read_cli(vec![
             "pr".to_owned(),
             "list".to_owned(),
             "--repo".to_owned(),
@@ -849,7 +852,7 @@ where
 async fn search_authored_pull_requests(
     binding: &GithubRepositoryBinding,
 ) -> CommandResult<Vec<GithubPullRequestCli>> {
-    let output = run_github_cli(vec![
+    let output = run_github_read_cli(vec![
         "pr".to_owned(),
         "list".to_owned(),
         "--repo".to_owned(),
@@ -950,7 +953,7 @@ async fn search_issues(
         "number,title,url,author,assignees,labels,state,createdAt,updatedAt,commentsCount"
             .to_owned(),
     ]);
-    let output = run_github_cli(args).await?;
+    let output = run_github_read_cli(args).await?;
     parse_issues(
         &output,
         if related_only {
@@ -1877,7 +1880,7 @@ pub(crate) async fn load_github_pull_request(
     if pull_number <= 0 {
         return Err("pull request number must be positive".to_owned());
     }
-    let output = run_github_cli(vec![
+    let output = run_github_read_cli(vec![
         "pr".to_owned(),
         "view".to_owned(),
         pull_number.to_string(),
@@ -1901,7 +1904,7 @@ pub(crate) async fn load_github_issue_cli(
     if issue_number <= 0 {
         return Err("issue number must be positive".to_owned());
     }
-    let output = run_github_cli(vec![
+    let output = run_github_read_cli(vec![
         "issue".to_owned(),
         "view".to_owned(),
         issue_number.to_string(),
