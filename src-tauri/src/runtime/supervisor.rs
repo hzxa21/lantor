@@ -387,16 +387,25 @@ async fn record_failed_update(pool: &SqlitePool, error: &str) -> CommandResult<(
 pub(crate) async fn claim_next_supervisor_command(
     pool: &SqlitePool,
 ) -> CommandResult<Option<SupervisorCommand>> {
+    // Claiming is the per-agent startup lock: concurrent consumers cannot
+    // initialize two runtimes for one agent. Stop commands and other agents
+    // remain eligible while a provider is starting. Release via finish below.
     let row = sqlx::query(
         r#"
         update supervisor_commands
         set status = 'running',
             updated_at = strftime('%Y-%m-%dT%H:%M:%f+00:00','now')
         where id = (
-            select id
-            from supervisor_commands
-            where status = 'pending'
-            order by created_at asc
+            select pending.id
+            from supervisor_commands pending
+            where pending.status = 'pending'
+              and (pending.command_type <> 'start_agent' or not exists (
+                  select 1 from supervisor_commands active
+                  where active.command_type = 'start_agent'
+                    and active.agent_id = pending.agent_id
+                    and active.status = 'running'
+              ))
+            order by pending.created_at asc, pending.rowid asc
             limit 1
         )
         returning id, command_type, agent_id, run_id, work_item_id
@@ -920,22 +929,24 @@ async fn supervisor_start_agent(
     work_item_id: Option<Uuid>,
 ) -> CommandResult<()> {
     if let Some(work_item_id) = work_item_id {
-        let status: Option<String> =
-            sqlx::query_scalar("select status from agent_work_items where id = $1")
-                .bind(work_item_id)
-                .fetch_optional(pool)
-                .await
-                .map_err(to_string)?;
-        if matches!(
-            status.as_deref(),
-            Some("cancelled" | "failed" | "done" | "silent" | "held")
-        ) {
+        // Start commands for an agent are claimed serially. Re-read after the
+        // previous command finished so a stale duplicate cannot start or steer
+        // the same request again. A different queued follow-up may still steer.
+        let status: Option<String> = sqlx::query_scalar(
+            "select status from agent_work_items where id = $1 and agent_id = $2",
+        )
+        .bind(work_item_id)
+        .bind(agent_id)
+        .fetch_optional(pool)
+        .await
+        .map_err(to_string)?;
+        if status.as_deref() != Some("queued") {
             record_agent_activity(
                 pool,
                 Some(agent_id),
                 None,
                 "dispatch",
-                "Terminal agent request skipped",
+                "Non-queued agent request skipped",
                 work_item_id.to_string(),
             )
             .await?;
@@ -3565,6 +3576,101 @@ done
         .fetch_all(pool)
         .await
         .map_err(|err| err.to_string())
+    }
+
+    #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+    async fn concurrent_claim_serializes_starts_but_not_other_agents_or_stops() {
+        let (pool, path) = test_pool_with_connections(8).await.unwrap();
+        let agent = insert_test_agent(&pool, "serial-agent").await.unwrap();
+        let other = insert_test_agent(&pool, "parallel-agent").await.unwrap();
+        let mut ids = Vec::new();
+        for (kind, owner) in [
+            ("start_agent", agent),
+            ("start_agent", agent),
+            ("start_agent", other),
+            ("stop_run", agent),
+        ] {
+            ids.push(sqlx::query_scalar::<_, Uuid>("insert into supervisor_commands (command_type, agent_id) values ($1,$2) returning id")
+                .bind(kind).bind(owner).fetch_one(&pool).await.unwrap());
+        }
+        let results = tokio::join!(
+            claim_next_supervisor_command(&pool),
+            claim_next_supervisor_command(&pool),
+            claim_next_supervisor_command(&pool),
+            claim_next_supervisor_command(&pool),
+        );
+        let mut claimed = Vec::new();
+        for result in [results.0, results.1, results.2, results.3] {
+            if let Some(command) = result.unwrap() {
+                claimed.push(command.id);
+            }
+        }
+        claimed.sort();
+        let mut expected = vec![ids[0], ids[2], ids[3]];
+        expected.sort();
+        assert_eq!(
+            claimed, expected,
+            "one start per agent; stop still gets through"
+        );
+        super::finish_supervisor_command(&pool, ids[0], None)
+            .await
+            .unwrap();
+        assert_eq!(
+            claim_next_supervisor_command(&pool)
+                .await
+                .unwrap()
+                .unwrap()
+                .id,
+            ids[1],
+            "next request can start/steer once initialization finishes"
+        );
+        drop_test_schema(pool, path).await;
+    }
+
+    #[tokio::test]
+    async fn stale_start_commands_do_not_touch_nonqueued_or_foreign_work() {
+        let (pool, path) = test_pool().await.unwrap();
+        let agent = insert_test_agent(&pool, "stale-start").await.unwrap();
+        let other = insert_test_agent(&pool, "other-owner").await.unwrap();
+        // Exhaust the budget so a regression cannot launch a real provider.
+        // An unchecked stale command would incorrectly mark live work failed.
+        sqlx::query("update agents set daily_budget_micros=1 where id=$1")
+            .bind(agent)
+            .execute(&pool)
+            .await
+            .unwrap();
+        sqlx::query("insert into agent_runs (agent_id,command,working_directory,status,cost_micros,stopped_at) values ($1,'test','','exited',2,strftime('%Y-%m-%dT%H:%M:%f+00:00','now'))")
+            .bind(agent).execute(&pool).await.unwrap();
+        let codex = super::WarmCodexRegistry::default();
+        let claude = super::WarmClaudeRegistry::default();
+        for (status, owner) in [
+            ("running", agent),
+            ("cancelling", agent),
+            ("done", agent),
+            ("queued", other),
+        ] {
+            let work: Uuid = sqlx::query_scalar("insert into agent_work_items (agent_id,title,context,status) values ($1,'stale','',$2) returning id")
+                .bind(owner).bind(status).fetch_one(&pool).await.unwrap();
+            super::supervisor_start_agent(&pool, &codex, &claude, agent, Some(work))
+                .await
+                .unwrap();
+            let after: String =
+                sqlx::query_scalar("select status from agent_work_items where id=$1")
+                    .bind(work)
+                    .fetch_one(&pool)
+                    .await
+                    .unwrap();
+            assert_eq!(after, status);
+        }
+        super::supervisor_start_agent(&pool, &codex, &claude, agent, Some(Uuid::new_v4()))
+            .await
+            .unwrap();
+        let count: i64 = sqlx::query_scalar("select count(*) from agent_runs")
+            .fetch_one(&pool)
+            .await
+            .unwrap();
+        assert_eq!(count, 1);
+        drop_test_schema(pool, path).await;
     }
 
     async fn test_pool() -> Option<(SqlitePool, String)> {
