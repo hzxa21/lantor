@@ -1,5 +1,5 @@
-// Home Screen web app attachments: nothing may navigate, open a window, or
-// download, because standalone mode has no browser chrome to come back from.
+// Opening and sharing stay in-app. Only explicit download/original-file actions
+// may leave the Home Screen app.
 import assert from "node:assert/strict";
 import { mkdtemp, mkdir, readFile, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
@@ -23,7 +23,10 @@ const desktopApp = `
     convertFileSrc: (path, protocol = "asset") => \`\${protocol}://localhost\${path}\`,
     transformCallback: () => 0,
   };`;
+const largeHtml = Buffer.concat([Buffer.from("<script>window.__unsafe = true</script>"), Buffer.alloc(5366362, 32)]);
 const files = {
+  large: { type: "text/html", body: largeHtml },
+  understated: { type: "text/html", body: largeHtml },
   markdown: { type: "text/markdown", body: Buffer.from(markdown) },
   pdf: { type: "application/pdf", body: Buffer.concat([Buffer.from("%PDF-1.4\n"), Buffer.alloc(1191, 32)]) },
   image: { type: "image/svg+xml", body: Buffer.from('<svg xmlns="http://www.w3.org/2000/svg" width="320" height="160"><rect width="320" height="160" fill="teal"/></svg>') },
@@ -159,6 +162,48 @@ try {
       flakyHealthy = false;
 
       assert.deepEqual(leaks, [], "standalone attachments must never navigate, open windows, or download");
+      assert.deepEqual(errors, []);
+      await context.close();
+    }
+
+    // Share can be advertised as supported but rejected at invocation time.
+    // Both synchronous and asynchronous failures must leave a usable download.
+    for (const synchronous of [false, true]) {
+      const { context, page, leaks, errors } = await open({ acceptDownloads: true }, standalone());
+      await page.evaluate((sync) => {
+        navigator.share = () => {
+          const error = new DOMException("Permission denied", "NotAllowedError");
+          if (sync) throw error;
+          return Promise.reject(error);
+        };
+      }, synchronous);
+      await page.getByRole("link", { name: "Open guide.html", exact: true }).click();
+      const guide = sheet(page, "guide.html");
+      await guide.getByRole("status").filter({ hasText: "Text preview is limited to 512.0 KB" }).waitFor();
+      assert.ok((await guide.textContent()).includes("5.1 MB"));
+      const original = guide.getByRole("link", { name: "Open original file" });
+      assert.equal(await original.getAttribute("href"), "/api/attachments/large?v=text-v2");
+      assert.equal(await original.getAttribute("target"), "_blank");
+      await guide.getByRole("button", { name: "Share", exact: true }).click();
+      await guide.getByRole("alert").filter({ hasText: "Try Download instead" }).waitFor();
+      assert.deepEqual(leaks, [], "share rejection must not automatically navigate/download");
+      assert.equal(await page.evaluate(() => window.__unsafe), undefined);
+      const [download] = await Promise.all([page.waitForEvent("download"), guide.getByRole("button", { name: "Download", exact: true }).click()]);
+      assert.equal(download.suggestedFilename(), "guide.html");
+      assert.deepEqual(await readFile(await download.path()), largeHtml);
+      assert.deepEqual(leaks, ["download guide.html"]);
+      // Cancelling is not an error and does not trigger fallback navigation.
+      await page.evaluate(() => { navigator.share = () => Promise.reject(new DOMException("Cancelled", "AbortError")); });
+      await guide.getByRole("button", { name: "Share", exact: true }).click();
+      await guide.getByRole("button", { name: "Share", exact: true }).waitFor();
+      assert.equal(await guide.getByRole("alert").count(), 0);
+      if (process.env.LANTOR_UI_SCREENSHOTS && !synchronous) {
+        await page.screenshot({ path: join(process.env.LANTOR_UI_SCREENSHOTS, `large-file-fallback-${name}.png`) });
+      }
+      await guide.getByRole("button", { name: "Close", exact: true }).click();
+      await page.getByRole("link", { name: "Open understated.html", exact: true }).click();
+      await sheet(page, "understated.html").getByRole("status").filter({ hasText: "Text preview is limited to 512.0 KB" }).waitFor();
+      assert.equal(await page.evaluate(() => window.__unsafe), undefined);
       assert.deepEqual(errors, []);
       await context.close();
     }

@@ -4185,6 +4185,7 @@ mark {
 }
 
 .attachment-sheet-head {
+  flex-wrap: wrap;
   min-width: 0;
 }
 
@@ -4244,6 +4245,10 @@ mark {
   justify-items: center;
   gap: 6px;
   padding: 32px 12px;
+}
+
+.attachment-sheet-status a {
+  color: var(--accent);
 }
 
 .attachment-sheet-placeholder p {

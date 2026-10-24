@@ -10,7 +10,7 @@ import {
 
 type DeliveryNotice = { kind: "success" | "error"; message: string; savedPath?: string };
 
-export type ReadyFile = { file: File; url: string };
+export type ReadyFile = { file: File; url: string; downloadUrl?: string };
 
 function errorMessage(error: unknown) {
   return error instanceof Error ? error.message : String(error || "Unknown error");
@@ -37,6 +37,7 @@ export function deliveryLabel(delivery: AttachmentSheetDelivery, saving: boolean
 export function useFileDelivery(ready: ReadyFile | null, saveToDownloads: (file: File) => Promise<string>) {
   const [notice, setNotice] = useState<DeliveryNotice | null>(null);
   const [saving, setSaving] = useState(false);
+  const [sharing, setSharing] = useState(false);
   const delivery = attachmentSheetDelivery({ shareable: ready ? canShareFile(ready.file) : true });
 
   async function save(file: File) {
@@ -59,22 +60,30 @@ export function useFileDelivery(ready: ReadyFile | null, saveToDownloads: (file:
     }
   }
 
-  // iOS opens the share sheet only if navigator.share runs synchronously within the tap.
-  function deliver() {
+  function download() {
     if (!ready) return;
     setNotice(null);
-    if (delivery === "save") {
-      void save(ready.file);
+    if (delivery === "save") void save(ready.file);
+    else triggerBrowserDownload(ready.downloadUrl ?? ready.url, ready.file.name);
+  }
+
+  // Invoke share before any await so the user's tap still authorizes sharing.
+  async function deliver() {
+    if (!ready) return;
+    setNotice(null);
+    if (delivery !== "share") {
+      download();
       return;
     }
-    if (delivery === "download") {
-      triggerBrowserDownload(ready.url, ready.file.name);
-      return;
-    }
-    navigator.share({ files: [ready.file] }).catch((error: unknown) => {
+    setSharing(true);
+    try {
+      await navigator.share({ files: [ready.file] });
+    } catch (error) {
       if (error instanceof DOMException && error.name === "AbortError") return;
-      setNotice({ kind: "error", message: `Couldn’t share: ${errorMessage(error)}` });
-    });
+      setNotice({ kind: "error", message: "This file could not be shared. Try Download instead." });
+    } finally {
+      setSharing(false);
+    }
   }
 
   function showError(message: string, error: unknown) {
@@ -89,5 +98,5 @@ export function useFileDelivery(ready: ReadyFile | null, saveToDownloads: (file:
       onClick={() => void reveal(savedPath)}>{revealActionLabel()}</button>}
   </p>;
 
-  return { delivery, saving, deliver, notice: noticeView, clearNotice: () => setNotice(null), showError };
+  return { delivery, saving, sharing, download, deliver, hasError: notice?.kind === "error", notice: noticeView, clearNotice: () => setNotice(null), showError };
 }

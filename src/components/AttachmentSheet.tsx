@@ -1,10 +1,11 @@
 import { useEffect, useId, useLayoutEffect, useRef, useState } from "react";
 import { Copy, Download, FileText, RotateCcw, Share, WrapText } from "lucide-react";
-import { downloadAttachment, saveTextDownload } from "../apiClient";
+import { downloadAttachment, isTauriRuntime, saveTextDownload } from "../apiClient";
 import {
   attachmentFileUrl,
   attachmentPreviewKind,
   decodeAttachmentText,
+  isTextAttachment,
   TEXT_PREVIEW_LIMIT_BYTES,
   closeAttachmentSheet,
   useOpenAttachmentSheetItem,
@@ -15,13 +16,13 @@ import type { MessageAttachment } from "../types";
 import { formatByteSize } from "../ui-utils";
 import { DialogHeader } from "./DialogHeader";
 import { DialogSurface } from "./DialogSurface";
-import { deliveryLabel, useFileDelivery } from "./FileDelivery";
+import { useFileDelivery } from "./FileDelivery";
 import { copyText } from "../clipboard";
 import { MessageMarkdown } from "./MessageMarkdown";
 
 type LoadState =
   | { status: "loading" }
-  | { status: "ready"; file: File; url: string; text: string | null; previewError: string | null }
+  | { status: "ready"; file: File; url: string; downloadUrl: string; text: string | null; previewError: string | null }
   | { status: "error"; message: string };
 
 function errorMessage(error: unknown) {
@@ -59,11 +60,20 @@ function AttachmentSheet({ item, onClose }: { item: AttachmentSheetItem; onClose
   const [source, setSource] = useState(false);
   const [wrap, setWrap] = useState(false);
 
+  const textFile = isTextAttachment({ mime_type: info.mimeType, original_name: info.name });
+  const tooLarge = textFile && (info.sizeBytes > TEXT_PREVIEW_LIMIT_BYTES
+    || (state.status === "ready" && state.file.size > TEXT_PREVIEW_LIMIT_BYTES));
+  // Only server URLs get opened directly: active content retains the server's
+  // attachment disposition instead of executing from a same-origin blob URL.
+  const originalUrl = item.kind === "stored" && !item.attachment.local_url && !isTauriRuntime()
+    ? attachmentFileUrl(item.attachment) : null;
+
   // Share needs the bytes up front: iOS only opens the share sheet if
   // navigator.share runs synchronously within the tap.
   useEffect(() => {
     const controller = new AbortController();
     let objectUrl: string | null = null;
+    let downloadUrl: string | null = null;
     setState({ status: "loading" });
     (async () => {
       const file = item.kind === "generated" ? item.file : await fetchStoredFile(item.attachment, controller.signal);
@@ -78,13 +88,17 @@ function AttachmentSheet({ item, onClose }: { item: AttachmentSheetItem; onClose
       }
       if (controller.signal.aborted) return;
       objectUrl = URL.createObjectURL(file);
-      setState({ status: "ready", file, url: objectUrl, text, previewError });
+      // A browser that ignores the download attribute must not execute HTML/SVG
+      // with the app's origin. Keep original bytes, use an inert download type.
+      downloadUrl = URL.createObjectURL(new Blob([file], { type: "application/octet-stream" }));
+      setState({ status: "ready", file, url: objectUrl, downloadUrl, text, previewError });
     })().catch((error) => {
       if (!controller.signal.aborted) setState({ status: "error", message: errorMessage(error) });
     });
     return () => {
       controller.abort();
       if (objectUrl) URL.revokeObjectURL(objectUrl);
+      if (downloadUrl) URL.revokeObjectURL(downloadUrl);
     };
   }, [item, kind, attempt]);
 
@@ -96,7 +110,7 @@ function AttachmentSheet({ item, onClose }: { item: AttachmentSheetItem; onClose
 
   const ready = state.status === "ready" ? state : null;
   // Generated files are text (SVG); stored attachments are copied by path.
-  const { delivery, saving, deliver, notice } = useFileDelivery(ready, async (file) => item.kind === "stored"
+  const { delivery, saving, sharing, download, deliver, notice, hasError } = useFileDelivery(ready, async (file) => item.kind === "stored"
     ? downloadAttachment(item.attachment.storage_path, info.name)
     : saveTextDownload(info.name, await file.text()));
 
@@ -104,10 +118,14 @@ function AttachmentSheet({ item, onClose }: { item: AttachmentSheetItem; onClose
     onClose={onClose}>
     <DialogHeader className="attachment-sheet-head" title={info.name} titleId={titleId}
       subtitle={[info.mimeType || "file", formatByteSize(info.sizeBytes)].join(" · ")} onClose={onClose}
-      actions={<button type="button" className="attachment-sheet-share" disabled={!ready || saving} onClick={deliver}>
+      actions={<div className="attachment-sheet-actions">
+        {delivery === "share" && <button type="button" className="attachment-sheet-share" disabled={!ready} onClick={download}>
+          <Download size={16} /><span>Download</span>
+        </button>}
+        <button type="button" className="attachment-sheet-share" disabled={!ready || saving || sharing} onClick={() => { void deliver(); }}>
         {delivery === "share" ? <Share size={16} /> : <Download size={16} />}
-        <span>{deliveryLabel(delivery, saving)}</span>
-      </button>} />
+        <span>{delivery === "share" ? sharing ? "Sharing…" : "Share" : saving ? "Saving…" : "Download"}</span>
+      </button></div>} />
     <div className="modal-body attachment-sheet-body">
       {notice}
       {copyNotice && <p className={copyNotice.kind === "error" ? "attachment-sheet-error" : "attachment-sheet-notice"} role={copyNotice.kind === "error" ? "alert" : "status"}>{copyNotice.message}</p>}
@@ -118,7 +136,10 @@ function AttachmentSheet({ item, onClose }: { item: AttachmentSheetItem; onClose
           <RotateCcw size={15} /> Retry
         </button>
       </div>}
-      {ready?.previewError && <p className="attachment-sheet-error" role="alert">{ready.previewError}</p>}
+      {tooLarge && <p className="attachment-sheet-status" role="status">
+        This file is {formatByteSize(state.status === "ready" ? state.file.size : info.sizeBytes)}. Text preview is limited to {formatByteSize(TEXT_PREVIEW_LIMIT_BYTES)}. Download the original to read it.
+      </p>}
+      {ready?.previewError && !tooLarge && <p className="attachment-sheet-error" role="alert">{ready.previewError}</p>}
       {ready && ready.text !== null && <div className="attachment-reader-toolbar" aria-label="Reader controls">
         {kind === "markdown" && <div className="attachment-reader-tabs" role="group" aria-label="Markdown view">
           <button type="button" aria-pressed={!source} onClick={() => setSource(false)}>Preview</button>
@@ -131,7 +152,11 @@ function AttachmentSheet({ item, onClose }: { item: AttachmentSheetItem; onClose
             .catch((error) => setCopyNotice({ kind: "error", message: errorMessage(error) }));
         }}><Copy size={15} /> Copy</button>
       </div>}
-      {ready && <AttachmentPreview kind={kind} name={info.name} url={ready.url} text={ready.text} delivery={delivery} source={source} wrap={wrap} /> }
+      {originalUrl && (tooLarge || kind === "none" || state.status === "error" || hasError) && <p className="attachment-sheet-status">
+        <a href={originalUrl} target="_blank" rel="noopener noreferrer">Open original file</a>
+        <br /><small>This may switch to your browser or download the file.</small>
+      </p>}
+      {ready && !tooLarge && <AttachmentPreview kind={kind} name={info.name} url={ready.url} text={ready.text} delivery={delivery} source={source} wrap={wrap} /> }
     </div>
   </DialogSurface>;
 }
@@ -153,8 +178,8 @@ function AttachmentPreview({ kind, name, url, text, delivery, source, wrap }: {
   if ((kind === "text" || kind === "markdown") && text !== null) return <SourcePreview text={text} wrap={wrap} />;
   return <div className="attachment-sheet-placeholder">
     <FileText size={36} />
-    <p>Can’t preview this file.</p>
-    <p>{delivery === "share" ? "Tap Share to save it or open it elsewhere." : "Use Download to save it."}</p>
+    <p>No preview for this file here.</p>
+    <p>{delivery === "share" ? "Use Share to open it in another app, or Download to save it." : "Use Download to save it."}</p>
   </div>;
 }
 

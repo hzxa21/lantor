@@ -19,6 +19,8 @@ const attachments = [
   attachment("image", "chart.svg", "image/svg+xml", 140),
   attachment("source", "example.rs", "application/octet-stream", 200),
   attachment("invalid", "legacy.txt", "text/plain", 2),
+  attachment("large", "guide.html", "text/html", 5366399),
+  attachment("understated", "understated.html", "text/html", 100),
   attachment("flaky", "flaky.txt", "text/plain", 11),
 ];
 
