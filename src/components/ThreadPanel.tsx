@@ -1,3 +1,4 @@
+import { QuickReplies } from "./QuickReplies";
 import { ArrowDown, ArrowLeft, ArrowRight, CheckCircle2, Columns2, Crosshair, FileImage, Hash, Maximize2, MessageSquare, MoreHorizontal, Paperclip, RotateCcw, Search, Send, X } from "lucide-react";
 import { useEffect, useLayoutEffect, useMemo, useRef, useState, type ClipboardEvent, type DragEvent, type KeyboardEvent, type PointerEvent as ReactPointerEvent, type ReactNode, type TextareaHTMLAttributes, type WheelEvent as ReactWheelEvent } from "react";
 import { composerDraftKey, rememberComposerDraft } from "../composer-drafts";
@@ -1548,6 +1549,8 @@ function ThreadReplyComposer({
       onDragLeave={handleReplyDragLeave}
       onDrop={handleReplyDrop}
     >
+      <QuickReplies replies={channels.find((channel) => channel.id === activeRoot?.channel_id)?.quick_replies} textareaRef={textareaRef}
+        onInsert={(value) => { closeMentionPicker(); updateText(value); commitText(value); }} />
       {mentionState && mentionCandidates.length > 0 && (
         <div ref={mentionPickerRef} className="mention-picker">
           {mentionCandidates.map((candidate, index) => (

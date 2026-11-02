@@ -20491,3 +20491,62 @@ body.resizing-column * {
   color: var(--ink-primary);
   font: inherit;
 }
+
+.quick-replies {
+  display: flex;
+  gap: 6px;
+  overflow-x: auto;
+  padding: 4px 0 8px;
+}
+.quick-replies button {
+  flex: 0 0 auto;
+  max-width: 220px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  border-radius: 999px;
+  padding: 6px 12px;
+  background: var(--bg-control);
+  color: var(--ink-primary);
+}
+.quick-reply-settings {
+  display: grid;
+  gap: 12px;
+  min-width: 0;
+  border: 0;
+  padding: 0;
+}
+.quick-reply-settings > p, .quick-reply-settings > small {
+  color: var(--muted);
+  margin: 0;
+}
+.quick-reply-editor {
+  display: grid;
+  gap: 8px;
+  padding: 12px;
+  border-radius: 12px;
+  background: var(--bg-control);
+}
+.quick-reply-editor-actions { display: flex; flex-wrap: wrap; gap: 12px; }
+
+@media (max-width: 760px) {
+  .composer:has(> .quick-replies) {
+    grid-template-areas:
+      "quick quick quick quick"
+      "references references references references"
+      "picker picker picker picker"
+      "attachments attachments attachments attachments"
+      "attach task input send";
+  }
+  .composer:not(:has(.task-toggle)):has(> .quick-replies),
+  .reply-composer:has(> .quick-replies) {
+    grid-template-areas:
+      "quick quick quick"
+      "references references references"
+      "picker picker picker"
+      "attachments attachments attachments"
+      "attach input send";
+  }
+  .quick-replies { grid-area: quick; min-width: 0; padding-bottom: 0; }
+  .quick-replies button { min-height: 36px; }
+}

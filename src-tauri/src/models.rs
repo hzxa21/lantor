@@ -114,8 +114,15 @@ pub(crate) struct AgentWorkspaceFile {
     pub(crate) truncated: bool,
 }
 
+#[derive(Debug, Clone, serde::Deserialize, Serialize, PartialEq)]
+pub(crate) struct QuickReply {
+    pub(crate) label: String,
+    pub(crate) body: String,
+}
+
 #[derive(Debug, Serialize)]
 pub(crate) struct Channel {
+    pub(crate) quick_replies: Vec<QuickReply>,
     pub(crate) id: Uuid,
     pub(crate) name: String,
     pub(crate) description: String,

@@ -6,7 +6,7 @@ use uuid::Uuid;
 use crate::app::{to_string, CommandResult};
 use crate::attachments::remove_attachment_files;
 use crate::events::activity::record_agent_activity;
-use crate::models::{Channel, ChannelMember, ThreadActivity, ThreadParticipant};
+use crate::models::{Channel, ChannelMember, QuickReply, ThreadActivity, ThreadParticipant};
 use crate::ui_notifications::{enqueue_ui_event_in_tx, UiEvent};
 
 async fn enqueue_channel_member_change_in_tx(
@@ -130,6 +130,7 @@ pub(crate) async fn load_channels(pool: &SqlitePool) -> CommandResult<Vec<Channe
             c.id,
             c.name,
             c.description,
+            c.quick_replies_json,
             c.kind,
             c.dm_agent_id,
             (select created_at from messages m where m.channel_id = c.id order by m.seq desc limit 1) as latest_message_at,
@@ -177,6 +178,7 @@ pub(crate) async fn load_channels(pool: &SqlitePool) -> CommandResult<Vec<Channe
             id: row.get("id"),
             name: row.get("name"),
             description: row.get("description"),
+            quick_replies: serde_json::from_str(row.get("quick_replies_json")).unwrap_or_default(),
             kind: row.get("kind"),
             dm_agent_id: row.get("dm_agent_id"),
             unread_count: row.get("unread_count"),
@@ -502,12 +504,36 @@ pub(crate) async fn create_channel_with_members(
     Ok(channel_id)
 }
 
+fn validate_quick_replies(replies: Vec<QuickReply>) -> CommandResult<String> {
+    if replies.len() > 12 {
+        return Err("A channel can have at most 12 quick replies".to_owned());
+    }
+    let replies: Vec<QuickReply> = replies
+        .into_iter()
+        .map(|reply| QuickReply {
+            label: reply.label.trim().to_owned(),
+            body: reply.body.trim().to_owned(),
+        })
+        .collect();
+    for reply in &replies {
+        if reply.label.is_empty() || reply.label.chars().count() > 40 {
+            return Err("Quick reply labels must contain 1–40 characters".to_owned());
+        }
+        if reply.body.is_empty() || reply.body.chars().count() > 2000 {
+            return Err("Quick reply text must contain 1–2000 characters".to_owned());
+        }
+    }
+    serde_json::to_string(&replies).map_err(to_string)
+}
+
 pub(crate) async fn update_channel_in_pool(
     pool: &SqlitePool,
     channel_id: Uuid,
     name: String,
     description: String,
+    quick_replies: Option<Vec<QuickReply>>,
 ) -> CommandResult<()> {
+    let quick_replies_json = quick_replies.map(validate_quick_replies).transpose()?;
     let normalized = normalize_channel_name(&name);
     if normalized.is_empty() {
         return Err("channel name is empty".to_owned());
@@ -529,13 +555,14 @@ pub(crate) async fn update_channel_in_pool(
     sqlx::query(
         r#"
         update channels
-        set name = $2, description = $3
+        set name = $2, description = $3, quick_replies_json = coalesce($4, quick_replies_json)
         where id = $1
         "#,
     )
     .bind(channel_id)
     .bind(normalized)
     .bind(description.trim())
+    .bind(quick_replies_json)
     .execute(&mut *transaction)
     .await
     .map_err(to_string)?;
@@ -1598,6 +1625,131 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn quick_replies_persist_per_channel_and_legacy_updates_preserve_them() {
+        let (pool, schema) = test_pool().await.expect("test database");
+        let alpha = create_channel_in_pool(&pool, "quick-alpha", "")
+            .await
+            .unwrap();
+        let beta = create_channel_in_pool(&pool, "quick-beta", "")
+            .await
+            .unwrap();
+        let replies = vec![
+            super::QuickReply {
+                label: "继续".into(),
+                body: "@dev 请继续\n完成后汇报".into(),
+            },
+            super::QuickReply {
+                label: "检查".into(),
+                body: "Run the tests".into(),
+            },
+        ];
+        update_channel_in_pool(
+            &pool,
+            alpha,
+            "quick-alpha".into(),
+            "".into(),
+            Some(replies.clone()),
+        )
+        .await
+        .unwrap();
+        update_channel_in_pool(
+            &pool,
+            alpha,
+            "quick-alpha".into(),
+            "legacy edit".into(),
+            None,
+        )
+        .await
+        .unwrap();
+        migrate(&pool).await.unwrap();
+        let channels = load_channels(&pool).await.unwrap();
+        assert_eq!(
+            channels
+                .iter()
+                .find(|c| c.id == alpha)
+                .unwrap()
+                .quick_replies,
+            replies
+        );
+        assert!(channels
+            .iter()
+            .find(|c| c.id == beta)
+            .unwrap()
+            .quick_replies
+            .is_empty());
+        update_channel_in_pool(&pool, alpha, "quick-alpha".into(), "".into(), Some(vec![]))
+            .await
+            .unwrap();
+        assert!(load_channels(&pool)
+            .await
+            .unwrap()
+            .iter()
+            .find(|c| c.id == alpha)
+            .unwrap()
+            .quick_replies
+            .is_empty());
+        drop_test_schema(pool, schema).await;
+    }
+
+    #[tokio::test]
+    async fn quick_replies_validate_before_updating_channel_and_migrate_old_schema() {
+        let (pool, schema) = test_pool().await.expect("test database");
+        let id = create_channel_in_pool(&pool, "quick-existing", "original")
+            .await
+            .unwrap();
+        sqlx::query("alter table channels drop column quick_replies_json")
+            .execute(&pool)
+            .await
+            .unwrap();
+        migrate(&pool).await.unwrap();
+        let valid = super::QuickReply {
+            label: "继续".into(),
+            body: "@dev 请继续".into(),
+        };
+        for invalid in [
+            vec![valid.clone(); 13],
+            vec![super::QuickReply {
+                label: " ".into(),
+                ..valid.clone()
+            }],
+            vec![super::QuickReply {
+                body: "\n".into(),
+                ..valid.clone()
+            }],
+            vec![super::QuickReply {
+                label: "文".repeat(41),
+                ..valid.clone()
+            }],
+            vec![super::QuickReply {
+                body: "文".repeat(2001),
+                ..valid.clone()
+            }],
+        ] {
+            assert!(update_channel_in_pool(
+                &pool,
+                id,
+                "should-not-change".into(),
+                "bad".into(),
+                Some(invalid)
+            )
+            .await
+            .is_err());
+        }
+        let channels = load_channels(&pool).await.unwrap();
+        let channel = channels.iter().find(|c| c.id == id).unwrap();
+        assert_eq!(channel.name, "quick-existing");
+        assert_eq!(channel.description, "original");
+        assert!(channel.quick_replies.is_empty());
+        let legacy: crate::application::channels::UpdateChannelRequest =
+            serde_json::from_value(serde_json::json!({
+                "channelId": id, "name": "quick-existing", "description": "legacy"
+            }))
+            .unwrap();
+        assert!(legacy.quick_replies.is_none());
+        drop_test_schema(pool, schema).await;
+    }
+
+    #[tokio::test]
     async fn rename_channel_rejects_duplicate_name() {
         let Some((pool, schema)) = test_pool().await else {
             return;
@@ -1610,12 +1762,18 @@ mod tests {
                 alpha_id,
                 "#Alpha".to_owned(),
                 "self rename".to_owned(),
+                None,
             )
             .await?;
 
-            let duplicate =
-                update_channel_in_pool(&pool, beta_id, "alpha".to_owned(), "duplicate".to_owned())
-                    .await;
+            let duplicate = update_channel_in_pool(
+                &pool,
+                beta_id,
+                "alpha".to_owned(),
+                "duplicate".to_owned(),
+                None,
+            )
+            .await;
             let err = match duplicate {
                 Ok(_) => return Err("duplicate channel rename succeeded".to_owned()),
                 Err(err) => err,

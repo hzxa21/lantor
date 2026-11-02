@@ -4133,7 +4133,7 @@ function App() {
     requestUiState(["channels", "channel_members"]);
   }
 
-  async function saveChannel() {
+  async function saveChannel(quickReplies: import("./types").QuickReply[]) {
     if (!channel) return;
     const name = normalizedChannelNameInput(channelNameDraft);
     if (!name) return;
@@ -4150,6 +4150,7 @@ function App() {
       channelId: channel.id,
       name,
       description: channelDescriptionDraft,
+      quickReplies,
     });
     setShowChannelSettingsModal(false);
   }

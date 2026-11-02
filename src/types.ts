@@ -146,7 +146,10 @@ export type OwnerProfile = {
   watched_apps?: string[];
 };
 
+export type QuickReply = { label: string; body: string };
+
 export type Channel = {
+  quick_replies?: QuickReply[];
   id: string;
   name: string;
   description: string;

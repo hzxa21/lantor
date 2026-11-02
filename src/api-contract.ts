@@ -1,4 +1,5 @@
 import type {
+  QuickReply,
   ActivityFeedRequest,
   ActivityFeedPage,
   ActivityFeedCounts,
@@ -205,6 +206,7 @@ export type ApiContract = {
   };
   update_channel: {
     args: {
+      quickReplies?: QuickReply[];
       channelId: string;
       name: string;
       description: string;

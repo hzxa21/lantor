@@ -951,6 +951,14 @@ pub(crate) async fn migrate(pool: &SqlitePool) -> Result<(), sqlx::Error> {
 
     ensure_text_column(
         pool,
+        "channels",
+        "quick_replies_json",
+        "text not null default '[]'",
+    )
+    .await?;
+
+    ensure_text_column(
+        pool,
         "agents",
         "environment_variables",
         "text not null default ''",

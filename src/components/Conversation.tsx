@@ -1,3 +1,4 @@
+import { QuickReplies } from "./QuickReplies";
 import {
   ArrowDown,
   ArrowLeft,
@@ -957,6 +958,8 @@ function ConversationComposer({
       onDragLeave={handleComposerDragLeave}
       onDrop={handleComposerDrop}
     >
+      <QuickReplies replies={channel?.quick_replies} textareaRef={textareaRef}
+        onInsert={(value) => { closeMentionPicker(); updateText(value); commitText(value); }} />
       {mentionState && mentionCandidates.length > 0 && (
         <div ref={mentionPickerRef} className="mention-picker">
           {mentionCandidates.map((candidate, index) => (

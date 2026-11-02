@@ -59,7 +59,8 @@
     "lint:css-tokens": "node scripts/check-raw-colors.mjs",
     "tauri": "tauri",
     "tauri:dev": "tauri dev",
-    "tauri:build": "tauri build"
+    "tauri:build": "tauri build",
+    "test:quick-replies": "node tests/quick-replies.e2e.mjs"
   },
   "dependencies": {
     "@dicebear/adventurer": "^9.4.2",

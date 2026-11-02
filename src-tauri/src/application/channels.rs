@@ -8,6 +8,7 @@ use crate::{
         create_channel_with_members, delete_channel_in_pool, open_dm_with_agent_in_pool,
         set_channel_agent_membership_in_pool, update_channel_in_pool,
     },
+    models::QuickReply,
 };
 
 #[derive(Debug, Deserialize)]
@@ -32,6 +33,8 @@ pub(crate) struct UpdateChannelRequest {
     pub(crate) channel_id: Uuid,
     pub(crate) name: String,
     pub(crate) description: String,
+    #[serde(default)]
+    pub(crate) quick_replies: Option<Vec<QuickReply>>,
 }
 
 #[derive(Debug, Deserialize)]
@@ -66,7 +69,14 @@ pub(crate) async fn update_channel(
     pool: &SqlitePool,
     request: UpdateChannelRequest,
 ) -> CommandResult<()> {
-    update_channel_in_pool(pool, request.channel_id, request.name, request.description).await
+    update_channel_in_pool(
+        pool,
+        request.channel_id,
+        request.name,
+        request.description,
+        request.quick_replies,
+    )
+    .await
 }
 
 pub(crate) async fn set_channel_agent_membership(
