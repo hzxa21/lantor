@@ -3147,6 +3147,14 @@ button,
   text-align: left;
 }
 
+.message-copy-error {
+  max-width: 280px;
+  margin: 0;
+  padding: 12px 16px;
+  color: var(--ink);
+  font-size: var(--type-size-meta);
+}
+
 .message-action-menu button:last-child {
   border-bottom: 0;
 }
@@ -3598,8 +3606,40 @@ button,
   fill: currentColor;
 }
 
-.mobile-message-save-tag {
+.mobile-message-menu-trigger {
   display: none;
+}
+
+@media (max-width: 760px), (hover: none) {
+  .message-body,
+  .thread-message-content,
+  .reply-body {
+    display: flow-root;
+  }
+
+  .message-hover-actions {
+    display: none;
+  }
+
+  .mobile-message-menu-trigger {
+    display: inline-grid;
+    float: right;
+    width: 44px;
+    min-width: 44px;
+    height: 44px;
+    min-height: 44px;
+    margin: -6px 0 2px 8px;
+    padding: 0;
+    place-items: center;
+    background: var(--bg-panel);
+    color: var(--muted);
+    border: 1px solid var(--border-subtle);
+    border-radius: 999px;
+  }
+
+  .compact .mobile-message-menu-trigger {
+    margin-top: 0;
+  }
 }
 
 mark {

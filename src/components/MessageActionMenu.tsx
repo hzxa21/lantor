@@ -1,12 +1,13 @@
 import { Bookmark, Copy, MessageSquare } from "lucide-react";
-import { useEffect, useRef } from "react";
+import { useEffect, useLayoutEffect, useRef, useState } from "react";
+import { createPortal } from "react-dom";
 
 type MessageActionMenuProps = {
   x: number;
   y: number;
   isSaved: boolean;
-  onCopyThreadReference: () => void;
-  onCopyMarkdown: () => void;
+  onCopyThreadReference: () => void | Promise<void>;
+  onCopyMarkdown: () => void | Promise<void>;
   onToggleSaved: () => void;
   onClose: () => void;
 };
@@ -21,6 +22,27 @@ export function MessageActionMenu({
   onClose,
 }: MessageActionMenuProps) {
   const openedAtRef = useRef(Date.now());
+  const menuRef = useRef<HTMLDivElement>(null);
+  const [copyError, setCopyError] = useState("");
+  const [copying, setCopying] = useState<"markdown" | "reference" | null>(null);
+  const [position, setPosition] = useState({ left: x, top: y });
+
+  useLayoutEffect(() => {
+    const bounds = menuRef.current?.getBoundingClientRect();
+    if (!bounds) return;
+    setPosition({
+      left: Math.max(12, Math.min(x, window.innerWidth - bounds.width - 12)),
+      top: Math.max(12, Math.min(y, window.innerHeight - bounds.height - 12)),
+    });
+  }, [x, y, copyError]);
+
+  async function copy(kind: "markdown" | "reference") {
+    setCopyError("");
+    setCopying(kind);
+    try { await (kind === "markdown" ? onCopyMarkdown() : onCopyThreadReference()); }
+    catch { setCopyError("Could not copy. Select the message text and copy it manually."); }
+    finally { setCopying(null); }
+  }
 
   useEffect(() => {
     function handleClose() {
@@ -42,30 +64,29 @@ export function MessageActionMenu({
     };
   }, [onClose]);
 
-  return (
+  return createPortal(
     <div
+      ref={menuRef}
       className="message-action-menu"
-      style={{
-        left: Math.max(12, Math.min(x, window.innerWidth - 248)),
-        top: Math.max(12, Math.min(y, window.innerHeight - 160)),
-      }}
+      style={position}
       onPointerDown={(event) => event.stopPropagation()}
       onClick={(event) => event.stopPropagation()}
       onContextMenu={(event) => event.stopPropagation()}
       role="menu"
     >
-      <button type="button" onClick={onCopyThreadReference}>
+      <button type="button" onClick={() => { void copy("reference"); }} disabled={copying !== null}>
         <MessageSquare size={18} />
-        <span>Copy thread link</span>
+        <span>{copying === "reference" ? "Copying…" : "Copy thread link"}</span>
       </button>
-      <button type="button" onClick={onCopyMarkdown}>
+      <button type="button" onClick={() => { void copy("markdown"); }} disabled={copying !== null}>
         <Copy size={18} />
-        <span>Copy text</span>
+        <span>{copying === "markdown" ? "Copying…" : "Copy markdown"}</span>
       </button>
       <button type="button" onClick={onToggleSaved}>
         <Bookmark size={18} />
         <span>{isSaved ? "Remove from Saved" : "Save"}</span>
       </button>
-    </div>
+      {copyError && <p className="message-copy-error" role="alert">{copyError}</p>}
+    </div>, document.body
   );
 }

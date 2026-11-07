@@ -638,6 +638,7 @@ export function Conversation({
           )}
           {messageMenu && (
             <MessageActionMenu
+              key={messageMenu.message.id}
               x={messageMenu.x}
               y={messageMenu.y}
               isSaved={savedMessageIds.has(messageMenu.message.id)}

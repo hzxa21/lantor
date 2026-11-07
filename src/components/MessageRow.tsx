@@ -1,4 +1,4 @@
-import { Bookmark, CheckCircle2, Link2, MessageSquare, Quote } from "lucide-react";
+import { Bookmark, CheckCircle2, Link2, MoreHorizontal, MessageSquare, Quote } from "lucide-react";
 import { memo, useCallback, useContext, useEffect, useLayoutEffect, useRef, useState, type MouseEvent } from "react";
 import { useAgentReplyMode } from "../hooks/useAgentReplyMode";
 import { useStreamingMessage } from "../hooks/useStreamingMessage";
@@ -184,6 +184,13 @@ function MessageRowContent({
   const contents = <>
     {avatar}
     <div className={channel ? "message-body" : root ? "thread-message-content" : "reply-body"}>
+      <button type="button" className="mobile-message-menu-trigger" title="Message actions" aria-label="Message actions" aria-haspopup="menu"
+        onPointerDown={(event) => event.stopPropagation()}
+        onClick={(event) => {
+          event.stopPropagation();
+          const bounds = event.currentTarget.getBoundingClientRect();
+          actions.onMenu(message, bounds.right, bounds.bottom);
+        }}><MoreHorizontal size={18} /></button>
       {!compact && <div className="meta">
         <strong>{message.sender_name}</strong><span>{message.sender_role}</span><time>{formatTime(message.created_at)}</time>
         {wasEdited(message) && <span className="edited-indicator">edited</span>}

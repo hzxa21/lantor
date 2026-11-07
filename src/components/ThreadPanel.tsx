@@ -1285,6 +1285,7 @@ export function ThreadPanel({
           <div className="thread-bottom-anchor" aria-hidden="true" />
           {messageMenu && (
             <MessageActionMenu
+              key={messageMenu.message.id}
               x={messageMenu.x}
               y={messageMenu.y}
               isSaved={savedMessageIds.has(messageMenu.message.id)}
