@@ -1,0 +1,37 @@
+# Send only build inputs. Local auth, databases, repositories, artifacts and
+# environment files outside these directories never enter the build context.
+**
+!Dockerfile
+!.dockerignore
+!LICENSE
+!package.json
+!package-lock.json
+!index.html
+!tsconfig.json
+!vite.config.ts
+!rust-toolchain.toml
+!src/
+!src/**
+!public/
+!public/**
+!scripts/
+!scripts/**
+!src-tauri/
+!src-tauri/**
+!docker/
+!docker/codex-config.toml
+
+# Also exclude generated state or private files inside included directories.
+**/node_modules
+**/target
+src-tauri/gen
+**/.git
+**/.codex
+**/.ssh
+**/.env
+**/.env.*
+**/*.sqlite*
+**/*.db
+**/*.log
+**/*.pem
+**/*.key

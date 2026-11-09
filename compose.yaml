@@ -1,0 +1,30 @@
+name: lantor
+
+services:
+  lantor:
+    image: lantor-local:codex
+    pull_policy: never
+    build:
+      context: .
+      args:
+        CODEX_VERSION: ${CODEX_VERSION:-0.163.0}
+    init: true
+    restart: unless-stopped
+    stop_signal: SIGINT
+    stop_grace_period: 30s
+    environment:
+      LANTOR_WEB_PUBLIC_URL: ${LANTOR_WEB_PUBLIC_URL:-http://localhost:8787}
+    ports:
+      - "127.0.0.1:${LANTOR_PORT:-8787}:8787"
+    volumes:
+      - lantor-home:/home/node
+      - lantor-projects:/workspace
+    logging:
+      driver: json-file
+      options:
+        max-size: "10m"
+        max-file: "3"
+
+volumes:
+  lantor-home:
+  lantor-projects:

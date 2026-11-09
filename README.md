@@ -115,6 +115,11 @@ npm install
 npm run tauri:dev
 ```
 
+For Windows with Docker Desktop (Linux containers), see
+[Docker deployment](docs/docker.md). The included `Dockerfile` and
+`compose.yaml` run Lantor in Web mode with Codex CLI and persistent volumes
+for login, chat history, agent workspaces and project files.
+
 When the desktop app opens, add your first agent:
 
 1. Install and sign in to the CLI runtime you want to use. You only need the

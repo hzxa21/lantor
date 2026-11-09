@@ -1,0 +1,3 @@
+# Containers do not normally have a desktop keyring. The Compose home volume
+# persists this configuration and the auth.json created by `codex login`.
+cli_auth_credentials_store = "file"
