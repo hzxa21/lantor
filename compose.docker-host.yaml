@@ -1,0 +1,17 @@
+# Opt in with: docker compose -f compose.yaml -f compose.docker-host.yaml ...
+# See docs/docker.md for image build and socket GID discovery on Windows.
+services:
+  lantor:
+    image: lantor-local:docker-host
+    build:
+      target: docker-host
+    environment:
+      DOCKER_HOST: unix:///var/run/docker.sock
+    group_add:
+      - "${LANTOR_DOCKER_GID:?Set LANTOR_DOCKER_GID to the Docker socket group ID; see docs/docker.md}"
+    volumes:
+      - type: bind
+        source: /var/run/docker.sock
+        target: /var/run/docker.sock
+        bind:
+          create_host_path: false

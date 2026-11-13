@@ -23,7 +23,7 @@ COPY src-tauri/ ./src-tauri/
 COPY --from=frontend /build/dist/ ./dist/
 RUN cargo build --locked --release --manifest-path src-tauri/Cargo.toml
 
-FROM node:22-bookworm-slim AS runtime
+FROM node:22-bookworm-slim AS runtime-base
 ARG CODEX_VERSION=0.163.0
 LABEL org.opencontainers.image.title="Lantor" \
       org.opencontainers.image.description="Lantor Web UI and Codex CLI" \
@@ -65,3 +65,15 @@ STOPSIGNAL SIGINT
 HEALTHCHECK --interval=30s --timeout=10s --start-period=30s --retries=3 \
   CMD ["curl", "--fail", "--silent", "--show-error", "--max-time", "5", "http://127.0.0.1:8787/api/health"]
 CMD ["/usr/local/bin/lantor", "--web-only"]
+
+# Opt-in client tools for controlling the host's Docker Desktop Linux engine.
+# BuildKit skips these stages for the default image. No daemon runs in Lantor.
+FROM docker:29.9.3-cli AS docker-cli
+
+FROM runtime-base AS docker-host
+COPY --from=docker-cli /usr/local/bin/docker /usr/local/bin/docker
+COPY --from=docker-cli /usr/local/libexec/docker/cli-plugins/ /usr/local/libexec/docker/cli-plugins/
+RUN docker --version && docker compose version && docker buildx version
+
+# Keep ordinary `docker build` / Compose builds on the original runtime.
+FROM runtime-base AS runtime

@@ -175,7 +175,106 @@ binary still links Tauri even in `--web-only` mode.
   policy applies when its main process exits.
 - **Codex sandbox errors:** inspect the exact run error and the host's container
   restrictions. This setup does not enable privileged mode or mount the host's
-  Docker socket. Do not add those broad permissions just to bypass an error.
+  Docker socket by default. For intentional host Docker control, use the opt-in
+  configuration below; do not add broad permissions just to bypass an error.
+
+## Let agents start other containers on Docker Desktop
+
+The optional `docker-host` build target adds Docker CLI 29.9.3, Compose and
+Buildx from the official `docker:29.9.3-cli` image. Together with
+`compose.docker-host.yaml`, it lets Lantor agents control the **same Linux
+engine** used by Docker Desktop on Windows. Containers they create appear
+alongside Lantor in Docker Desktop. This does not start a second Docker daemon
+or switch Docker Desktop to Windows containers.
+
+Socket access grants control over that Docker engine, including its other
+containers, volumes and host directories available to Docker Desktop. Enable
+it for agents you trust with that access. Lantor still runs as `node`; a
+supplementary group grants socket access without changing the socket's mode.
+No `privileged: true` or unauthenticated TCP daemon port is required.
+
+On the Windows host, from this checkout, run each step in PowerShell and stop
+if it fails. The earlier APT download error must be resolved before this image
+can finish building as well.
+
+1. Build the optional image (the existing frontend/backend layers can be cached):
+
+   ```powershell
+   docker build --target docker-host -t lantor-local:docker-host .
+   ```
+
+   If you previously chose a custom Codex version in `.env`, pass it explicitly
+   with `--build-arg CODEX_VERSION=<version>` here; `docker build` does not read
+   Compose's `.env` file.
+
+2. Inspect the socket's numeric group ID using a temporary container:
+
+   ```powershell
+   $socketGid = docker run --rm --mount type=bind,source=/var/run/docker.sock,target=/var/run/docker.sock --entrypoint stat lantor-local:docker-host -c '%g' /var/run/docker.sock
+   if ($LASTEXITCODE -ne 0 -or "$socketGid" -notmatch '^\d+$') { throw 'Could not determine Docker socket group ID' }
+   $env:LANTOR_DOCKER_GID = "$socketGid".Trim()
+   Write-Output "LANTOR_DOCKER_GID=$env:LANTOR_DOCKER_GID"
+   ```
+
+   Keep using this PowerShell session. For future sessions, add
+   `LANTOR_DOCKER_GID=<the printed group ID>` to your local `.env`, replacing any
+   previous value. Recheck after changing Docker Desktop engines or reinstalling.
+   If the mount fails, check that Docker Desktop is running Linux containers.
+   Organization-managed Enhanced Container Isolation may restrict socket mounts.
+
+3. Recreate Lantor with the extra configuration. This interrupts its active
+   agents but preserves the existing home and project volumes:
+
+   ```powershell
+   docker compose -f compose.yaml -f compose.docker-host.yaml config --quiet
+   docker compose -f compose.yaml -f compose.docker-host.yaml up -d --no-build
+   docker compose -f compose.yaml -f compose.docker-host.yaml exec lantor docker version
+   docker compose -f compose.yaml -f compose.docker-host.yaml exec lantor docker compose version
+   ```
+
+   `docker version` should show both Client and Server. For an end-to-end test
+   that creates and removes a sibling container:
+
+   ```powershell
+   docker compose -f compose.yaml -f compose.docker-host.yaml exec lantor docker run --rm hello-world
+   ```
+
+Use both `-f` options for subsequent updates and startup in this mode. After the
+GID is configured, `docker compose -f compose.yaml -f compose.docker-host.yaml
+build lantor` rebuilds the optional target. Returning to the default
+`compose.yaml` with `docker compose build lantor` and then
+`docker compose up -d --no-build` recreates Lantor without socket access;
+sibling containers keep their own lifecycle and are not automatically stopped
+by Lantor shutdown.
+
+### Project files and networking in sibling containers
+
+A bind mount's source is resolved on the **daemon host**, not inside Lantor.
+For example, `-v /workspace/my-project:/app` does not copy or mount the directory
+visible inside Lantor. Share the existing project volume instead. With the
+default Compose project name `lantor`, an agent inside Lantor can run:
+
+```sh
+docker run --rm --user 1000:1000 \
+  --mount type=volume,source=lantor_lantor-projects,target=/workspace \
+  -w /workspace/my-project node:22-bookworm-slim npm test
+```
+
+The project directory must already exist in that volume. Adjust the volume
+name if you changed the Compose project name. When another Compose file uses
+this volume, declare it `external: true` with `name: lantor_lantor-projects`.
+This also avoids a separate Compose project creating a different empty volume.
+`docker build /workspace/my-project` works normally because the CLI sends the
+build context to the daemon.
+
+For service-to-service connections, join the sibling to `lantor_default` (or
+your actual Compose network) and use its container name and internal port from
+Lantor. A sibling's published port is published on the Windows host; `localhost`
+inside Lantor still refers to the Lantor container itself.
+
+References: [socket group privileges](https://docs.docker.com/engine/install/linux-postinstall/),
+[bind mount source paths](https://docs.docker.com/engine/storage/bind-mounts/),
+[Docker Desktop container isolation](https://docs.docker.com/security/for-admins/hardened-desktop/enhanced-container-isolation/limitations/).
 
 ## Static validation without starting Docker containers
 
