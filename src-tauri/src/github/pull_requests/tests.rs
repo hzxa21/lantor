@@ -163,3 +163,93 @@ async fn large_link_sets_are_batched_without_losing_prs() {
     );
     assert_eq!(calls.load(Ordering::SeqCst), 2);
 }
+
+#[tokio::test]
+async fn searches_more_than_fifty_prs_without_expanding_checks_in_the_list() {
+    use std::sync::Mutex;
+    let calls = Mutex::new(Vec::new());
+    let pulls = search_with_checks_using(&binding(), "review-requested:owner", None, |args| {
+        calls.lock().unwrap().push(args.clone());
+        async move {
+            let mut entries = serde_json::Map::new();
+            let is_list = args[0] == "pr";
+            if is_list {
+                let fields = args.windows(2).find(|pair| pair[0] == "--json").unwrap();
+                assert!(!fields[1].contains("statusCheckRollup"));
+                assert!(args.windows(2).any(|pair| pair == ["--limit", "1000"]));
+                assert!(!args.contains(&"--author".to_owned()));
+            }
+            let query = args.iter().find(|arg| arg.starts_with("query="));
+            let mut listed = Vec::new();
+            for number in 1..=72 {
+                if !is_list
+                    && !query
+                        .unwrap()
+                        .contains(&format!("pr{number}: pullRequest("))
+                {
+                    continue;
+                }
+                let mut pr = fixture()["data"]["repository"]["pr42"].clone();
+                pr["number"] = json!(number);
+                pr["commits"]["nodes"][0]["commit"]["statusCheckRollup"]["contexts"]["pageInfo"] =
+                    json!({"hasNextPage": false, "endCursor": null});
+                if is_list {
+                    pr.as_object_mut().unwrap().remove("commits");
+                    listed.push(pr);
+                } else {
+                    entries.insert(format!("pr{number}"), pr);
+                }
+            }
+            if is_list {
+                Ok(serde_json::to_vec(&listed).unwrap())
+            } else {
+                assert!(entries.len() <= PULL_REQUEST_BATCH_SIZE);
+                Ok(serde_json::to_vec(&json!({"data": {"repository": entries}})).unwrap())
+            }
+        }
+    })
+    .await
+    .unwrap();
+    assert_eq!(
+        pulls.iter().map(|p| p.number).collect::<Vec<_>>(),
+        (1..=72).collect::<Vec<_>>()
+    );
+    assert!(pulls.iter().all(|p| p.status_check_rollup.len() == 2));
+    assert_eq!(calls.lock().unwrap().len(), 5);
+}
+
+#[tokio::test]
+async fn capped_search_is_an_error_before_any_check_batches() {
+    let error = search_with_checks_using(
+        &binding(),
+        "sort:updated-desc",
+        Some("owner"),
+        |args| async move {
+            assert_eq!(args[0], "pr");
+            assert!(args.windows(2).any(|pair| pair == ["--author", "owner"]));
+            let mut pr = fixture()["data"]["repository"]["pr42"].clone();
+            pr.as_object_mut().unwrap().remove("commits");
+            Ok(serde_json::to_vec(&vec![pr; PULL_REQUEST_SEARCH_LIMIT]).unwrap())
+        },
+    )
+    .await
+    .unwrap_err();
+    assert!(error.contains("result limit"));
+}
+
+#[tokio::test]
+async fn search_does_not_return_partial_results_when_checks_fail() {
+    let error =
+        search_with_checks_using(&binding(), "sort:updated-desc", None, |args| async move {
+            if args[0] == "pr" {
+                let mut pr = fixture()["data"]["repository"]["pr42"].clone();
+                pr.as_object_mut().unwrap().remove("commits");
+                Ok(serde_json::to_vec(&vec![pr]).unwrap())
+            } else {
+                Err("check batch unavailable".to_owned())
+            }
+        })
+        .await
+        .unwrap_err();
+    assert_eq!(error, "check batch unavailable");
+}

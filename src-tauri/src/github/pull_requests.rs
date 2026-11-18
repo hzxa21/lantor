@@ -1,4 +1,4 @@
-//! Batched metadata for linked PRs, including all check-context pages.
+//! Lightweight PR searches and batched metadata, including all check-context pages.
 
 use std::{collections::HashSet, future::Future};
 
@@ -6,12 +6,13 @@ use serde::Deserialize;
 use serde_json::Value;
 
 use super::{
-    parse_json, run_github_read_cli, GithubPullRequestCli, GithubRepositoryBinding,
-    GithubStatusCheckCli,
+    parse_json, parse_review_requests, run_github_read_cli, GithubPullRequestCli,
+    GithubRepositoryBinding, GithubStatusCheckCli,
 };
 use crate::app::CommandResult;
 
 const PULL_REQUEST_BATCH_SIZE: usize = 20;
+const PULL_REQUEST_SEARCH_LIMIT: usize = 1000;
 const CHECK_FIELDS: &str = r#"
     nodes {
         __typename
@@ -68,6 +69,58 @@ struct PullRequest {
 struct PendingPullRequest {
     metadata: GithubPullRequestCli,
     next_cursor: Option<String>,
+}
+
+pub(super) async fn search_with_checks(
+    binding: &GithubRepositoryBinding,
+    search: &str,
+    author: Option<&str>,
+) -> CommandResult<Vec<GithubPullRequestCli>> {
+    search_with_checks_using(binding, search, author, run_github_read_cli).await
+}
+
+async fn search_with_checks_using<F, Fut>(
+    binding: &GithubRepositoryBinding,
+    search: &str,
+    author: Option<&str>,
+    run: F,
+) -> CommandResult<Vec<GithubPullRequestCli>>
+where
+    F: Fn(Vec<String>) -> Fut,
+    Fut: Future<Output = CommandResult<Vec<u8>>>,
+{
+    // gh expands statusCheckRollup into a large nested query. Listing many PRs
+    // with that field can time out or return a truncated JSON response. Discover
+    // the PRs cheaply, then reuse our bounded, fully paginated check queries.
+    let mut args = vec![
+        "pr".to_owned(),
+        "list".to_owned(),
+        "--repo".to_owned(),
+        binding.name_with_owner.clone(),
+        "--state".to_owned(),
+        "open".to_owned(),
+        "--search".to_owned(),
+        search.to_owned(),
+        "--limit".to_owned(),
+        PULL_REQUEST_SEARCH_LIMIT.to_string(),
+        "--json".to_owned(),
+        "number,title,url,author,isDraft,state,updatedAt,headRefOid".to_owned(),
+    ];
+    if let Some(author) = author {
+        args.extend(["--author".to_owned(), author.to_owned()]);
+    }
+    let output = run(args).await?;
+    let listed = parse_review_requests(&output)?;
+    // A capped search cannot establish which review requests disappeared. Fail
+    // before replacing the cache instead of silently clearing unseen requests.
+    if listed.len() >= PULL_REQUEST_SEARCH_LIMIT {
+        return Err(
+            "GitHub pull request search reached its result limit; cached queue was not replaced"
+                .to_owned(),
+        );
+    }
+    let numbers = listed.iter().map(|pull| pull.number).collect::<Vec<_>>();
+    load_linked_pull_requests_with(binding, &numbers, &run).await
 }
 
 fn batch_query(numbers: &[i64]) -> String {
