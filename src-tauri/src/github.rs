@@ -6,8 +6,8 @@ use std::{
 
 use serde::{Deserialize, Serialize};
 use sqlx::{Row, SqlitePool};
-use uuid::Uuid;
 use tokio::process::Command;
+use uuid::Uuid;
 
 use crate::{
     agent_profile::DEFAULT_OWNER_DISPLAY_NAME,
@@ -772,7 +772,10 @@ async fn search_review_requests(
 ) -> CommandResult<Vec<GithubPullRequestCli>> {
     pull_requests::search_with_checks(
         binding,
-        &format!("review-requested:{} sort:updated-desc", binding.review_login),
+        &format!(
+            "review-requested:{} sort:updated-desc",
+            binding.review_login
+        ),
         None,
     )
     .await
@@ -781,7 +784,8 @@ async fn search_review_requests(
 async fn search_authored_pull_requests(
     binding: &GithubRepositoryBinding,
 ) -> CommandResult<Vec<GithubPullRequestCli>> {
-    pull_requests::search_with_checks(binding, "sort:updated-desc", Some(&binding.review_login)).await
+    pull_requests::search_with_checks(binding, "sort:updated-desc", Some(&binding.review_login))
+        .await
 }
 
 fn merge_pull_request_snapshots(
@@ -2541,16 +2545,14 @@ pub(crate) async fn create_github_review_task_record(
 #[cfg(test)]
 mod tests {
     use super::{
-        complete_closed_github_review_tasks,
-        create_github_issue_task_record, create_github_review_task_record,
-        load_cached_github_channel_overview, load_resource_links,
+        complete_closed_github_review_tasks, create_github_issue_task_record,
+        create_github_review_task_record, load_cached_github_channel_overview, load_resource_links,
         mark_github_review_attention_read, merge_issue_snapshots, merge_pull_request_snapshots,
         parse_issues, parse_review_requests, replace_cached_issues, replace_cached_review_requests,
-        rereview_github_review_task_record, rereview_task_body,
-        summarize_checks, task_body, GithubActorCli, GithubCheckSummary, GithubIssueDetailCli,
-        GithubIssueSnapshot, GithubLabel, GithubPullRequestCli, GithubPullRequestDetail,
-        GithubPullRequestSnapshot, GithubRepositoryBinding, GithubStatusCheckCli,
-        PULL_REQUEST_RESOURCE_KIND,
+        rereview_github_review_task_record, rereview_task_body, summarize_checks, task_body,
+        GithubActorCli, GithubCheckSummary, GithubIssueDetailCli, GithubIssueSnapshot, GithubLabel,
+        GithubPullRequestCli, GithubPullRequestDetail, GithubPullRequestSnapshot,
+        GithubRepositoryBinding, GithubStatusCheckCli, PULL_REQUEST_RESOURCE_KIND,
     };
     use crate::channels::load_channels;
     use crate::test_support::{

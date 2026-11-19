@@ -16,10 +16,10 @@ try {
     const context=await browser.newContext(mobile?devices["iPhone 14"]:{viewport:{width:1280,height:900}});
     const page=await context.newPage();page.setDefaultTimeout(8000);const errors=[];page.on("pageerror",e=>errors.push(e.message));
     await page.goto(`http://127.0.0.1:${server.httpServer.address().port}`);
-    const click=name=>page.getByRole("button",{name,exact:true}).click();
+    const click=name=>(name === "Save" ? page.getByRole("dialog") : page).getByRole("button",{name,exact:true}).click();
     await click("Edit quick replies");
     await click("Add quick reply");
-    assert.equal(await page.getByRole("button",{name:"Save",exact:true}).isDisabled(),true);
+    assert.equal(await page.getByRole("dialog").getByRole("button",{name:"Save",exact:true}).isDisabled(),true);
     await page.getByLabel("Quick reply 1 label",{exact:true}).fill("继续");
     await page.getByLabel("Quick reply 1 text",{exact:true}).fill("@dev 请继续\n完成后汇报");
     await click("Add quick reply");

@@ -1,9 +1,5 @@
 with reads as (
-    select item_id, max(julianday(read_until)) as read_until from (
-        select item_id, read_until from owner_inbox_read_state
-        union all
-        select item_id, dismissed_until from owner_inbox_dismissals
-    ) group by item_id
+    select item_id, julianday(read_until) as read_until from owner_inbox_read_state
 ), visible as materialized (
     select m.id, m.seq, m.channel_id, m.thread_root_id, m.sender_role,
         m.thread_followed, m.created_at,
@@ -48,7 +44,9 @@ with reads as (
     left join visible first_unread on first_unread.seq = totals.first_unread_seq
     where root.thread_followed or totals.unread_count > 0
 ), channel_totals as (
-    select channel_id, sum(channel_unread) as unread_count from agent_messages group by channel_id
+    select m.channel_id,
+        sum(case when m.thread_root_id is null then m.channel_unread else coalesce(r.unread, 0) end) as unread_count
+    from agent_messages m left join replies r on r.id = m.id group by m.channel_id
 ), latest_channels as (
     select *, row_number() over (partition by channel_id order by seq desc, key desc) as rank from agent_messages
 ), candidates as (

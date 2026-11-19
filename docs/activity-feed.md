@@ -8,6 +8,9 @@ loaded as navigation context. Channel and thread Activity unread counts count
 only visible agent messages, with the same read markers as conversation views.
 Opening an unread thread goes to its first unread agent reply.
 
+The modal loads bounded server-side summaries and independent badge counts; see
+[Owner Activity](owner-activity.md) for pagination and read-receipt behavior.
+
 ## Agent audit trail
 
 Lantor persists agent activity in `agent_activities` instead of deriving it from

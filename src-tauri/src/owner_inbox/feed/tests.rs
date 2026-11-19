@@ -394,3 +394,36 @@ async fn system_and_owner_messages_do_not_advance_agent_activity() {
     assert!(!page(&pool, request()).await.unwrap().items[0].unread);
     drop_test_schema(pool, path).await;
 }
+
+#[tokio::test]
+async fn read_unfollowed_thread_does_not_reappear_as_unread_channel() {
+    let (pool, path) = test_pool().await.expect("SQLite test database");
+    let channel = insert_test_channel(&pool, "thread-receipt").await.unwrap();
+    let root: Uuid = sqlx::query_scalar("insert into messages(channel_id,sender_name,sender_role,body,thread_followed,created_at) values (?1,'Owner','owner','Root',0,'2026-01-01T00:00:00Z') returning id")
+        .bind(channel).fetch_one(&pool).await.unwrap();
+    sqlx::query("insert into messages(channel_id,thread_root_id,sender_name,sender_role,body,created_at) values (?1,?2,'Agent','agent','Reply','2026-01-02T00:00:00Z')")
+        .bind(channel).bind(root).execute(&pool).await.unwrap();
+    let before = page(&pool, FeedRequest::default()).await.unwrap();
+    assert_eq!(before.items.len(), 1);
+    assert_eq!(before.items[0].kind, "thread");
+    let cutoff = chrono::DateTime::parse_from_rfc3339(&before.items[0].timestamp)
+        .unwrap()
+        .with_timezone(&chrono::Utc);
+    mark_inbox_items_read_in_pool(&pool, [(format!("thread:{root}"), cutoff)])
+        .await
+        .unwrap();
+    assert!(page(&pool, FeedRequest::default())
+        .await
+        .unwrap()
+        .items
+        .is_empty());
+    assert_eq!(counts(&pool, &[]).await.unwrap().unread, 0);
+    // A genuinely newer reply still revives the thread once.
+    sqlx::query("insert into messages(channel_id,thread_root_id,sender_name,sender_role,body,created_at) values (?1,?2,'Agent','agent','Later reply','2026-01-03T00:00:00Z')")
+        .bind(channel).bind(root).execute(&pool).await.unwrap();
+    let after = page(&pool, FeedRequest::default()).await.unwrap();
+    assert_eq!(after.items.len(), 1);
+    assert_eq!(after.items[0].kind, "thread");
+    assert_eq!(after.items[0].new_count, 1);
+    drop_test_schema(pool, path).await;
+}

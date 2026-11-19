@@ -17,7 +17,10 @@ These endpoints are available over both Web and Tauri transports.
 - The modal holds one page and two cursors. Navigation replaces the page;
   rapid filter changes serialize requests and retain only the last queued
   selection. Closing releases the page; reopening starts with latest activity.
-- Updates show a refresh prompt without reshuffling the page being read.
+- Thread read receipts also reduce channel candidates: an unfollowed thread
+  cannot reappear as an unread channel after being read in the expanded panel.
+- Updates to published agent messages show a refresh prompt without reshuffling
+  the page being read.
   Page read/dismiss actions use each item's displayed timestamp, so later
   activity survives. They do not mark whole channels read.
 - Badge queries are coalesced, limited to one in flight and one start per five
@@ -29,7 +32,7 @@ query cost still grows with history: SQLite aggregates message metadata and
 checks mention text. It is not a constant-time materialized feed. The pressure
 regression reports query latency and payload for 5000 threads / 10000 messages.
 
-Verify with `npm test`, `npm run build`, `npm run test:activity-feed`, and
+Verify with `npm test`, `npm run build`, `npm run test:activity`, and
 `cargo test --manifest-path src-tauri/Cargo.toml owner_inbox -- --nocapture`.
 The browser test uses an isolated fixture server and does not mutate live inbox
 state. The Rust tests use disposable SQLite databases.

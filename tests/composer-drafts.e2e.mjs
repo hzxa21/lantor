@@ -144,7 +144,10 @@ async function run(engine) {
 
 try {
   const versions = {};
-  for (const [name, engine] of [["chromium", chromium], ["webkit", webkit]]) versions[name] = await run(engine);
+  for (const [name, engine] of [["chromium", chromium], ["webkit", webkit]]) {
+    if (process.env.LANTOR_BROWSER_ENGINES && !process.env.LANTOR_BROWSER_ENGINES.split(",").includes(name)) continue;
+    versions[name] = await run(engine);
+  }
   console.log(JSON.stringify({ versions, checks: "reload restores channel and thread drafts, send clears, hidden page saves, tabs merge" }));
 } finally {
   api.close();

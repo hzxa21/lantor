@@ -181,7 +181,7 @@ async fn searches_more_than_fifty_prs_without_expanding_checks_in_the_list() {
             }
             let query = args.iter().find(|arg| arg.starts_with("query="));
             let mut listed = Vec::new();
-            for number in 1..=72 {
+            for number in 1..=260 {
                 if !is_list
                     && !query
                         .unwrap()
@@ -212,10 +212,10 @@ async fn searches_more_than_fifty_prs_without_expanding_checks_in_the_list() {
     .unwrap();
     assert_eq!(
         pulls.iter().map(|p| p.number).collect::<Vec<_>>(),
-        (1..=72).collect::<Vec<_>>()
+        (1..=260).collect::<Vec<_>>()
     );
     assert!(pulls.iter().all(|p| p.status_check_rollup.len() == 2));
-    assert_eq!(calls.lock().unwrap().len(), 5);
+    assert_eq!(calls.lock().unwrap().len(), 14);
 }
 
 #[tokio::test]

@@ -86,7 +86,7 @@ try {
     await page.getByRole("menu").waitFor({ state: "detached" });
     // Save remains reachable through the same touch menu.
     await open(row(".thread", 110));
-    await page.getByRole("menu").getByRole("button", { name: "Save message", exact: true }).tap();
+    await page.getByRole("menu").getByRole("button", { name: "Save", exact: true }).tap();
     await page.getByRole("menu").waitFor({ state: "detached" });
     assert.ok((await row(".thread", 110).getAttribute("class")).includes("saved"));
     await open(row(".thread", 110));

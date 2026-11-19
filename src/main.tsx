@@ -3617,9 +3617,26 @@ function App() {
     return new Map((data?.thread_activities ?? []).map((activity) => [activity.thread_root_id, activity]));
   }, [data?.thread_activities]);
 
+  // System chatter and task/reminder updates cannot create agent Activity.
+  // Keep the page stable, but invalidate it for published agent results,
+  // follow/unfollow changes and agent read receipts.
+  const activityMessageKey = useMemo(() => (data?.messages ?? [])
+    .filter(message => (message.sender_role !== "owner" && message.sender_role !== "system"
+      && message.delivery_state !== "streaming" && !isProgressOnlyMessage(message)) || !message.thread_root_id)
+    .map(message => message.sender_role === "owner" || message.sender_role === "system"
+      ? `${message.id}:${message.thread_followed}`
+      : `${message.id}:${message.updated_at}:${message.thread_followed}`)
+    .join("|"), [data?.messages]);
+  const activityChannelKey = useMemo(() => (data?.channels ?? [])
+    .map(channel => `${channel.id}:${channel.name}:${channel.agent_unread_count}`).join("|"), [data?.channels]);
+  const activityThreadKey = useMemo(() => (data?.thread_activities ?? [])
+    .map(thread => `${thread.thread_root_id}:${thread.agent_unread_count}:${thread.first_unread_agent_message_id}`)
+    .join("|"), [data?.thread_activities]);
+  const activityReadKey = JSON.stringify(data?.read_inbox_items ?? {});
+  const activityDismissKey = JSON.stringify(data?.dismissed_inbox_items ?? {});
   const activityFeedRevision = useMemo(() => ({}), [
-    data?.messages, data?.channels, data?.tasks, data?.reminders,
-    data?.thread_activities, data?.read_inbox_items, data?.dismissed_inbox_items, showActivityFeedModal,
+    activityMessageKey, activityChannelKey, activityThreadKey,
+    activityReadKey, activityDismissKey, showActivityFeedModal,
   ]);
   const activityFeedCounts = useActivityFeedCounts(activityFeedRevision, OWNER_MENTION_HANDLES);
   const activityFeedUnreadCount = activityFeedCounts?.unread ?? 0;

@@ -109,11 +109,13 @@ const recordClipboard = `
 
 const engines = {
   desktop: [chromium, { viewport: { width: 1280, height: 900 } }, ""],
+  "chromium-mobile": [chromium, devices["iPhone 14"], homeScreenApp],
   phone: [webkit, devices["iPhone 14"], homeScreenApp],
 };
 let browser;
 try {
   for (const [name, [engine, device, initScript]] of Object.entries(engines)) {
+    if (process.env.LANTOR_BROWSER_ENGINES && !process.env.LANTOR_BROWSER_ENGINES.split(",").includes(name)) continue;
     reads = new Map();
     browser = await engine.launch();
     const context = await browser.newContext({ ...device, serviceWorkers: "block", acceptDownloads: true });
@@ -123,7 +125,7 @@ try {
     const errors = [];
     page.on("pageerror", (error) => errors.push(error.message));
     await page.goto(appUrl, { waitUntil: "domcontentloaded" });
-    if (name === "phone") {
+    if (name !== "desktop") {
       const channelLink = page.locator(".sidebar .channel").filter({ hasText: "deploys" });
       if (await channelLink.count()) await channelLink.first().click();
     }
@@ -132,14 +134,18 @@ try {
     const row = page.locator(`article[data-message-id="${id(3)}"]`);
     const card = row.getByRole("button", { name: /Deploy review/ });
     await card.waitFor();
+    await card.scrollIntoViewIfNeeded();
+    await card.getByText("Two risks and one blocker", { exact: false }).waitFor();
     assert.equal(await row.getByText("Created artifact").count(), 0, `${name}: the card replaces the announcement`);
+    // Chromium may defer text rendering in content-visibility rows until a frame after scrolling.
+    await page.waitForFunction(node => node.innerText.includes("Two risks and one blocker"), await card.elementHandle());
     assert.match(await card.innerText(), /Two risks and one blocker/, `${name}: the card shows the summary`);
 
     // A table in a chat message fits a phone; on a desktop its code stays on one line.
     const chatTable = page.locator(`article[data-message-id="${id(2)}"] .markdown-table-scroll`);
     const chatFit = await chatTable.evaluate((element) => ({ scroll: element.scrollWidth, client: element.clientWidth,
       whiteSpace: getComputedStyle(element.querySelector("td code")).whiteSpace }));
-    if (name === "phone") {
+    if (name !== "desktop") {
       assert.ok(chatFit.scroll <= chatFit.client + 1, `phone: chat table fits (${chatFit.scroll} > ${chatFit.client})`);
     } else {
       assert.equal(chatFit.whiteSpace, "nowrap", "desktop: code in a table cell stays on one line");
@@ -154,7 +160,7 @@ try {
     assert.equal(await reader.locator(".markdown-body h1").count(), 0, `${name}: the repeated title heading is dropped`);
     const box = await reader.boundingBox();
     const viewport = page.viewportSize();
-    if (name === "phone") {
+    if (name !== "desktop") {
       assert.ok(box.width >= viewport.width - 16 && box.height >= viewport.height - 80,
         `phone: the reader fills the screen (${JSON.stringify(box)})`);
       const readerTable = await reader.locator(".markdown-table-scroll").evaluate((element) => ({ scroll: element.scrollWidth, client: element.clientWidth }));
@@ -167,7 +173,7 @@ try {
     await reader.getByRole("button", { name: "Copied" }).waitFor();
     assert.equal(await page.evaluate(() => window.__copied), content, `${name}: copy hands over the whole Markdown`);
 
-    if (name === "phone") {
+    if (name !== "desktop") {
       await reader.getByRole("button", { name: "Share" }).click();
       await page.waitForFunction(() => window.__shared.length === 1);
       assert.deepEqual(await page.evaluate(() => window.__shared), [{ name: "Deploy review.md", type: "text/markdown", text: content }]);

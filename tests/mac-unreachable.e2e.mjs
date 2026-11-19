@@ -136,8 +136,10 @@ async function run(browserType, name) {
 }
 
 try {
-  await run(webkit, "webkit");
-  await run(chromium, "chromium");
+  for (const [name, engine] of [["webkit", webkit], ["chromium", chromium]]) {
+    if (process.env.LANTOR_BROWSER_ENGINES && !process.env.LANTOR_BROWSER_ENGINES.split(",").includes(name)) continue;
+    await run(engine, name);
+  }
 } finally {
   api.close();
 }
