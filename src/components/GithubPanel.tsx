@@ -65,6 +65,8 @@ import {
   subscribeGithubReferenceLookups,
   subscribeGithubReferences,
 } from "../github-references";
+import { useGithubReviewBatch } from "../hooks/useGithubReviewBatch";
+import { TaskAssigneePicker } from "./TaskAssigneePicker";
 import { useGithubInboxMarks } from "../hooks/useGithubInboxMarks";
 import { useTouchPullToRefresh } from "../hooks/useTouchPullToRefresh";
 import type {
@@ -102,6 +104,7 @@ type GithubPanelProps = {
     pullNumber: number,
     agentId: string,
     focus?: string,
+    options?: { openThread?: boolean },
   ) => Promise<GithubReviewTaskResult>;
   onCreateIssueTask: (issueNumber: number, agentId: string) => Promise<GithubIssueTaskResult>;
   onOpenThread: (threadRootId: string) => void;
@@ -288,6 +291,12 @@ export function GithubPanel({
     subscribeGithubReferenceLookups,
     getLookupSearchVersion,
     () => 0,
+  );
+  const batch = useGithubReviewBatch(
+    `${channel.id}:${boundRepository ?? ""}`,
+    overview?.review_requests ?? [],
+    agents,
+    (number, agentId) => onCreateReviewTask(number, agentId, undefined, { openThread: false }),
   );
   const notificationsShown = channel.github_unread_from_inbox && Boolean(boundRepository);
   const repositoryNotifications = useMemo(
@@ -1403,6 +1412,33 @@ export function GithubPanel({
               </div>
 
               {error && <div className="github-inline-error" role="alert">{error}</div>}
+              <div className="github-batch-toolbar" aria-label="Review selected pull requests">
+                <div className="github-batch-controls">
+                  <button type="button" className="github-primary-action"
+                    disabled={batch.busy || agents.length === 0 || !filteredPullRequests.some(p => batch.available(p.number))}
+                    onClick={() => batch.selectVisible(filteredPullRequests.map(p => p.number))}>
+                    Select visible
+                  </button>
+                  <button type="button" className="github-primary-action" disabled={batch.busy || batch.pending.length === 0}
+                    onClick={batch.clear}>Clear selection</button>
+                  <span>{batch.pending.length} selected{batch.pending.some(n => !filteredPullRequests.some(p => p.number === n))
+                    ? " (including hidden PRs)" : ""}</span>
+                  <button type="button" className="github-primary-action" disabled={batch.busy || !batch.valid}
+                    onClick={() => void batch.start()}>
+                    {batch.busy ? <LoaderCircle className="spin" size={16} /> : <Bot size={16} />}
+                    {batch.busy ? "Starting reviews…" : `Start reviews (${batch.pending.length})`}
+                  </button>
+                </div>
+                <p className="github-batch-note">{agents.length === 0
+                  ? "Add an agent to start reviews."
+                  : "Select PRs and assign an agent to each. Reviews run in Lantor; this page stays open."}</p>
+                <span role="status" className="github-batch-note">
+                  {Object.values(batch.states).filter(s => s.status === "success").length > 0
+                    && `${Object.values(batch.states).filter(s => s.status === "success").length} tasks ready. `}
+                  {Object.values(batch.states).some(s => s.status === "error")
+                    && "Some reviews failed. Retry the remaining selection."}
+                </span>
+              </div>
               {overview.review_requests.length === 0 &&
               refreshing &&
               !binding.review_queue_synced_at ? (
@@ -1467,11 +1503,35 @@ export function GithubPanel({
                 <>
                   <div className="github-pull-list github-inbox-list">
                     <GithubTableHeader layout="default" />
-                    {filteredPullRequests.map((pullRequest) => (
+                    {filteredPullRequests.map((pullRequest) => {
+                      const reviewState = batch.states[pullRequest.number];
+                      const result = reviewState?.result;
+                      const linked = result && !pullRequest.linked_thread_root_id
+                        ? { ...pullRequest, linked_thread_root_id: result.thread_root_id,
+                            linked_task_id: result.task_id, linked_task_number: result.task_number }
+                        : pullRequest;
+                      return (
                       <GithubPullTableRow
                         key={pullRequest.number}
                         repository={binding.name_with_owner}
-                        pullRequest={pullRequest}
+                        pullRequest={linked}
+                        reviewBatchControl={batch.available(pullRequest.number) && (
+                          <div className="github-review-assignment">
+                            <label className="github-review-select">
+                              <input type="checkbox" checked={batch.pending.includes(pullRequest.number)}
+                                disabled={batch.busy || agents.length === 0}
+                                aria-label={`Select PR #${pullRequest.number} for review`}
+                                onChange={event => batch.select(pullRequest.number, event.target.checked)} />
+                              Review
+                            </label>
+                            <TaskAssigneePicker agents={agents}
+                              assignee={agents.find(agent => agent.id === batch.agentId(pullRequest.number)) ?? null}
+                              allowUnassigned={false} disabled={batch.busy || agents.length === 0}
+                              ariaLabel={`Assign review agent for PR #${pullRequest.number}`}
+                              onChange={id => batch.assign(pullRequest.number, id)} />
+                            {reviewState?.error && <span role="alert" className="github-review-error">{reviewState.error}</span>}
+                          </div>
+                        )}
                         notification={notificationFor("PullRequest", pullRequest.number)}
                         selected={selectedRowKey === `pull:${pullRequest.number}`}
                         highlightTerms={pullHighlightTerms}
@@ -1487,7 +1547,8 @@ export function GithubPanel({
                         onReview={chooseReviewAgent}
                         onRereview={(pr) => void rereviewPullRequest(pr)}
                       />
-                    ))}
+                      );
+                    })}
                   </div>
                   {extraPullMatchesOutsideFilter > 0 && (
                     <div className="github-inbox-scope-hint">

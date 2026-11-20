@@ -91,7 +91,7 @@ type ConversationProps = {
   claimTask: (task: Task, agentId: string) => void;
   updateTaskStatus: (task: Task, status: string) => void;
   openTask: (task: Task) => void;
-  createGithubReviewTask: (pullNumber: number, agentId: string, focus?: string) => Promise<GithubReviewTaskResult>;
+  createGithubReviewTask: (pullNumber: number, agentId: string, focus?: string, options?: { openThread?: boolean }) => Promise<GithubReviewTaskResult>;
   createGithubIssueTask: (issueNumber: number, agentId: string) => Promise<GithubIssueTaskResult>;
   githubInbox: GithubPanelInboxProps;
   setDraft: (value: string) => void;
@@ -665,6 +665,7 @@ export function Conversation({
       ) : channel ? (
         <Suspense fallback={null}>
           <GithubPanel
+            key={channel.id}
             {...githubInbox}
             channel={channel}
             agents={taskAssigneeOptions}

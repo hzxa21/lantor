@@ -5477,7 +5477,7 @@ function App() {
     });
   }
 
-  async function createGithubReviewTask(pullNumber: number, agentId: string, focus?: string) {
+  async function createGithubReviewTask(pullNumber: number, agentId: string, focus?: string, options?: { openThread?: boolean }) {
     if (!channel) throw new Error("Open a channel first");
     const trimmedFocus = focus?.trim();
     const result = await mutate("create_github_review_task", {
@@ -5486,9 +5486,11 @@ function App() {
       agentId,
       ...(trimmedFocus ? { focus: trimmedFocus } : {}),
     });
-    dispatchNavigation({ type: "goToChannel", channelId: channel.id, tab: "chat" });
-    revealThread(result.thread_root_id, channel.id);
-    setFocusedMessageId(result.thread_root_id);
+    if (options?.openThread !== false) {
+      dispatchNavigation({ type: "goToChannel", channelId: channel.id, tab: "chat" });
+      revealThread(result.thread_root_id, channel.id);
+      setFocusedMessageId(result.thread_root_id);
+    }
     return result;
   }
 

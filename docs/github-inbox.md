@@ -123,6 +123,25 @@ in that channel.
 
 ## Channels
 
+In a channel's **Pull requests** list, tick **Review** and choose an agent on
+each PR, then **Start reviews** to create and dispatch the selected tasks.
+**Select visible** selects unlinked PRs matching the current filter and search;
+selections and agent choices survive filter changes, and the selected count
+notes hidden PRs. **Clear selection** removes all selections. The action bar
+stays visible while the queue scrolls.
+
+Starting reviews keeps the PR list open. Each PR shows its result and an
+**Open thread** action after success. Failures remain selected for retry;
+successful requests are not sent again. A PR already linked to a task uses its
+existing thread and re-review actions. An existing task returned during creation
+is shown without reassigning it. Leaving the channel view or changing its binding
+stops requests that have not yet started; a request already sent may still finish.
+The global GitHub inbox keeps its single-review dialog.
+
+The repository header, resource tabs and queue keep their content height;
+long queues scroll inside the panel without compressing the tabs. On narrow
+screens the resource tab row can scroll horizontally.
+
 A thread in a repository bound to a channel names that channel (`channel_id`;
 with several, the one that reviews as the inbox's account, then the oldest).
 The channel chip opens the channel's GitHub tab at the thread.

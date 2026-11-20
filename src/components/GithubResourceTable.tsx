@@ -443,6 +443,7 @@ type GithubPullTableRowProps = {
   selected?: boolean;
   highlightTerms?: readonly string[];
   canReview: boolean;
+  reviewBatchControl?: React.ReactNode;
   rereviewing: boolean;
   rereviewBusy: boolean;
   onOpen: (pullRequest: GithubPullRequest, notification?: GithubInboxItem | null) => void;
@@ -460,6 +461,7 @@ export function GithubPullTableRow({
   selected = false,
   highlightTerms,
   canReview,
+  reviewBatchControl,
   rereviewing,
   rereviewBusy,
   onOpen,
@@ -537,6 +539,8 @@ export function GithubPullTableRow({
         </>
       }
       lantorCell={
+        <>
+        {reviewBatchControl}
         <GithubLantorActions
           threadRootId={pullRequest.linked_thread_root_id}
           linkedTaskNumber={pullRequest.linked_task_number}
@@ -560,6 +564,7 @@ export function GithubPullTableRow({
           primaryActionTitle={!canReview ? "Add an agent to review this pull request" : undefined}
           onPrimaryAction={() => onReview(pullRequest)}
         />
+        </>
       }
       diffCell={
         detail ? (
