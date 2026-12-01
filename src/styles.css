@@ -14524,7 +14524,9 @@ body.resizing-column * {
   }
 
   .github-panel {
-    padding: 12px;
+    /* Keep the final card's actions above the fixed mobile navigation. */
+    padding: 12px 12px calc(92px + env(safe-area-inset-bottom));
+    scroll-padding-bottom: calc(92px + env(safe-area-inset-bottom));
   }
 
   .github-panel-toolbar {

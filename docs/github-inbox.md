@@ -141,6 +141,8 @@ The global GitHub inbox keeps its single-review dialog.
 The repository header, resource tabs and queue keep their content height;
 long queues scroll inside the panel without compressing the tabs. On narrow
 screens the resource tab row can scroll horizontally.
+The phone panel reserves bottom space for the floating navigation and safe area,
+so even a single filtered card's final action can scroll fully into view.
 
 A thread in a repository bound to a channel names that channel (`channel_id`;
 with several, the one that reviews as the inbox's account, then the oldest).
