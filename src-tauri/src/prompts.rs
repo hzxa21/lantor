@@ -86,6 +86,8 @@ LANTOR_EVENT {"type":"usage","input_tokens":1234,"output_tokens":567,"cost_usd":
 LANTOR_EVENT {"type":"profile_update","display_name":"<optional>","role":"<optional concise role>","avatar":"<optional emoji, initials, URL, or dicebear:style[:seed]>","description":"<optional capability summary>"}
 LANTOR_EVENT {"type":"task_create","channel":"<#channel>","title":"<short task title>","body":"<root task message>","thread_body":"<first execution update in the task thread>","assign_self":true,"status":"in_progress"}
 LANTOR_EVENT {"type":"task_status","task_number":1,"status":"in_review"}
+LANTOR_EVENT {"type":"stack_review_stage_complete","stack_id":"<assigned stack UUID>","token":"<current stage token>","report":"<complete Markdown report>"}
+For a Stack Review stage, read the full stage message and all persisted prior reports. Review only the assigned stage at its pinned SHAs. Emit stack_review_stage_complete only after completing that stage; include the full report, not a claim of completion. Do not emit task_status to advance a stack, start later stages yourself, or publish reviews to GitHub unless explicitly authorized. A failed or interrupted stage is retried by the owner; never reuse an old stage token.
 LANTOR_EVENT {"type":"task_claim","task_number":1}
 LANTOR_EVENT {"type":"task_handoff","target_agent":"@OtherAgent","task_number":1,"reason":"<why the new assignee should continue>","body":"<optional visible note in the task thread>"}
 LANTOR_EVENT {"type":"artifact_create","channel":"<optional #channel; default: this conversation>","thread_root_id":"<optional uuid>","kind":"markdown","title":"<short title>","summary":"<short chat summary>","content":"<full markdown content>","metadata":{}}

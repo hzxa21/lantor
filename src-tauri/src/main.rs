@@ -33,6 +33,7 @@ mod prompts;
 mod provider_auth;
 mod run_log;
 mod runtime;
+mod stack_review;
 mod subscription_status;
 mod system_commands;
 mod task_messages;

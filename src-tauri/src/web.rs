@@ -387,6 +387,11 @@ fn api_router(state: Arc<WebState>) -> Router {
             "/api/bind_github_repository",
             post(api_bind_github_repository),
         )
+        .route("/api/preview_github_stack", post(api_preview_github_stack))
+        .route("/api/create_github_stack", post(api_create_github_stack))
+        .route("/api/list_github_stacks", post(api_list_github_stacks))
+        .route("/api/load_github_stack", post(api_load_github_stack))
+        .route("/api/github_stack_action", post(api_github_stack_action))
         .route(
             "/api/create_github_review_task",
             post(api_create_github_review_task),
@@ -1870,3 +1875,50 @@ mod sse_push_tests;
 #[cfg(test)]
 #[path = "tests/web_attachments.rs"]
 mod attachment_tests;
+
+async fn api_preview_github_stack(
+    State(state): State<Arc<WebState>>,
+    Json(request): Json<crate::stack_review::PreviewRequest>,
+) -> Result<impl IntoResponse, Response> {
+    crate::stack_review::preview(&state.pool, request)
+        .await
+        .map(Json)
+        .map_err(api_error)
+}
+async fn api_create_github_stack(
+    State(state): State<Arc<WebState>>,
+    Json(request): Json<crate::stack_review::CreateRequest>,
+) -> Result<impl IntoResponse, Response> {
+    crate::stack_review::create(&state.pool, request)
+        .await
+        .map(Json)
+        .map_err(api_error)
+}
+async fn api_list_github_stacks(
+    State(state): State<Arc<WebState>>,
+    Json(request): Json<GithubChannelRequest>,
+) -> Result<impl IntoResponse, Response> {
+    crate::stack_review::list(&state.pool, request.channel_id)
+        .await
+        .map(Json)
+        .map_err(api_error)
+}
+async fn api_github_stack_action(
+    State(state): State<Arc<WebState>>,
+    Json(request): Json<crate::stack_review::ActionRequest>,
+) -> Result<impl IntoResponse, Response> {
+    crate::stack_review::action(&state.pool, request)
+        .await
+        .map(Json)
+        .map_err(api_error)
+}
+
+async fn api_load_github_stack(
+    State(state): State<Arc<WebState>>,
+    Json(request): Json<crate::stack_review::StackIdRequest>,
+) -> Result<impl IntoResponse, Response> {
+    crate::stack_review::load(&state.pool, request.id)
+        .await
+        .map(Json)
+        .map_err(api_error)
+}

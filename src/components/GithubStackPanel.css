@@ -1,0 +1,22 @@
+.github-batch-toolbar.stack-open { position: static; }
+.github-stack-panel { flex-shrink: 0; margin: 12px 0; padding: 16px; border: 1px solid var(--border-default); border-radius: 12px; background: var(--bg-panel); color: var(--ink-primary); min-width: 0; }
+.github-stack-panel header, .github-stack-actions { display: flex; align-items: center; flex-wrap: wrap; gap: 10px; }
+.github-stack-panel header { justify-content: space-between; }
+.github-stack-panel h3, .github-stack-panel h4 { margin: 0 0 8px; }
+.github-stack-panel p { color: var(--ink-secondary); font-size: var(--type-size-body); line-height: 1.5; }
+.github-stack-panel label { display: flex; flex-direction: column; gap: 8px; margin: 12px 0; }
+.github-stack-panel input:not([type=checkbox]), .github-stack-panel select { width: 100%; min-width: 0; padding: 10px; border: 1px solid var(--border-default); border-radius: 8px; color: var(--ink-primary); background: var(--bg-panel); font-size: var(--type-size-control); }
+.github-stack-panel button { border: 1px solid var(--border-default); border-radius: 8px; padding: 8px 12px; min-height: 40px; color: var(--ink-primary); background: var(--bg-panel); cursor: pointer; }
+.github-stack-panel button:disabled { opacity: .5; cursor: default; }
+.github-stack-panel button[aria-pressed=true] { border-color: var(--accent); background: var(--bg-selected-soft); }
+.github-stack-setup, .github-stack-progress { display: grid; grid-template-columns: minmax(0,1fr) minmax(0,1fr); gap: 20px; }
+.github-stack-layers { padding-left: 24px; margin: 14px 0; }
+.github-stack-layers li { margin: 10px 0; overflow-wrap: anywhere; }
+.github-stack-layers small { display: block; margin-top: 6px; color: var(--ink-secondary); }
+.github-stack-layers button { text-align: left; width: 100%; }
+.github-stack-layers .github-stack-actions button { width: auto; }
+.github-stack-panel .github-stack-confirm { flex-direction: row; align-items: flex-start; }
+.github-stack-confirm input { flex-shrink: 0; width: 20px; height: 20px; }
+.github-stack-report { min-width: 0; padding: 16px; border: 1px solid var(--border-default); border-radius: 10px; overflow-wrap: anywhere; }
+.github-stack-report pre { overflow: auto; }
+@media(max-width: 700px) { .github-stack-setup, .github-stack-progress { grid-template-columns: minmax(0,1fr); } .github-stack-panel { padding: 12px; } }

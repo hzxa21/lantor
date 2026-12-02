@@ -78,6 +78,11 @@ pub(crate) enum AgentEvent {
         task_number: i64,
         status: String,
     },
+    StackReviewStageComplete {
+        stack_id: Uuid,
+        token: Uuid,
+        report: String,
+    },
     TaskClaim {
         task_number: i64,
         assignee_handle: Option<String>,
@@ -771,6 +776,15 @@ pub(crate) async fn handle_agent_event(
     event: AgentEvent,
 ) -> CommandResult<String> {
     match event {
+        AgentEvent::StackReviewStageComplete {
+            stack_id,
+            token,
+            report,
+        } => {
+            crate::stack_review::complete_stage(pool, agent_id, run_id, stack_id, token, report)
+                .await?;
+            Ok("Stack review stage recorded".to_owned())
+        }
         AgentEvent::Message {
             channel,
             channel_id,

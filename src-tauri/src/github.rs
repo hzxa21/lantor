@@ -37,7 +37,7 @@ pub(crate) use references::{
     GithubReferences,
 };
 
-use cli::run_github_read_cli;
+pub(crate) use cli::run_github_read_cli;
 
 pub(crate) use comparisons::{
     load_github_commits_ahead, load_github_review_comparisons, GithubReviewComparisons,

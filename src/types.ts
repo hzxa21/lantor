@@ -1231,3 +1231,17 @@ function geminiModelLabel(model: string) {
 export function modelLabel(model: string) {
   return MODEL_LABELS[model] ?? geminiModelLabel(model) ?? model;
 }
+
+export type GithubStackPull = {
+  number: number; title: string; url: string; state: string;
+  headRefOid: string; baseRefOid: string; headRefName: string; baseRefName: string;
+};
+export type GithubStackReview = {
+  id: string; channel_id: string; repository: string; agent_id: string;
+  thread_root_id: string; task_id: string; pulls: GithubStackPull[];
+  stages: { title: string; token: string; inbox_id: string | null; report: string | null }[];
+  current: number; status: "running" | "paused" | "failed" | "changed" | "completed" | "cancelled";
+  error: string | null; revision: number;
+};
+
+export type GithubStackSummary = Pick<GithubStackReview, "id" | "status" | "pulls" | "revision">;

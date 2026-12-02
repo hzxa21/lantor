@@ -1,4 +1,5 @@
 import type {
+  GithubStackPull, GithubStackReview, GithubStackSummary,
   QuickReply,
   ActivityFeedRequest,
   ActivityFeedPage,
@@ -316,6 +317,11 @@ export type ApiContract = {
     };
     result: GithubRepositoryBinding;
   };
+  preview_github_stack: { args: { channelId: string; pullNumbers: number[] }; result: GithubStackPull[] };
+  create_github_stack: { args: { channelId: string; agentId: string; requestId: string; pulls: GithubStackPull[] }; result: GithubStackReview };
+  list_github_stacks: { args: { channelId: string }; result: GithubStackSummary[] };
+  load_github_stack: { args: { id: string }; result: GithubStackReview };
+  github_stack_action: { args: { id: string; action: "pause" | "resume" | "retry" | "cancel" }; result: GithubStackReview };
   create_github_review_task: {
     args: {
       channelId: string;
@@ -531,6 +537,11 @@ const API_COMMAND_NAMES = {
   mark_github_review_attention_read: true,
   load_github_issue_detail: true,
   bind_github_repository: true,
+  preview_github_stack: true,
+  create_github_stack: true,
+  list_github_stacks: true,
+  load_github_stack: true,
+  github_stack_action: true,
   create_github_review_task: true,
   rereview_github_pull_request: true,
   create_github_issue_task: true,

@@ -9,7 +9,7 @@ const RETRY_DELAYS: [Duration; 2] = [Duration::from_millis(300), Duration::from_
 
 // Only use this runner for read-only operations, including GraphQL queries.
 // Retrying a mutation after a dropped response could duplicate its effects.
-pub(super) async fn run_github_read_cli(args: Vec<String>) -> CommandResult<Vec<u8>> {
+pub(crate) async fn run_github_read_cli(args: Vec<String>) -> CommandResult<Vec<u8>> {
     read_with_retries(|| run_once(&args), GITHUB_CLI_TIMEOUT, &RETRY_DELAYS).await
 }
 

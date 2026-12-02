@@ -523,6 +523,7 @@ pub(crate) async fn run_supervisor() -> CommandResult<()> {
     let mut last_maintenance = Instant::now();
     let mut error_backoff = SUPERVISOR_ERROR_BACKOFF_INITIAL;
     let mut wake = SupervisorWake::connect(&pool).await;
+    let _stack_worker = crate::stack_review::start_worker(pool.clone());
 
     loop {
         match run_supervisor_iteration(

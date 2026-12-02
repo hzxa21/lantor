@@ -1,3 +1,4 @@
+import { clientId } from "./client-id";
 import { activeDialog } from "./dialog-layers";
 import { AppToast } from "./components/AppToast";
 import { AttachmentSheetHost } from "./components/AttachmentSheet";
@@ -613,18 +614,6 @@ function searchScopeAllows(scope: SearchScope, kind: SearchScope) {
   return scope === "all" || scope === kind;
 }
 
-function clientId() {
-  if (globalThis.crypto && typeof globalThis.crypto.randomUUID === "function") {
-    return globalThis.crypto.randomUUID();
-  }
-  // randomUUID requires a secure context; LAN HTTP clients still have
-  // getRandomValues. Message identities must also be valid UUIDs there.
-  const bytes = globalThis.crypto.getRandomValues(new Uint8Array(16));
-  bytes[6] = (bytes[6] & 0x0f) | 0x40;
-  bytes[8] = (bytes[8] & 0x3f) | 0x80;
-  const hex = Array.from(bytes, (byte) => byte.toString(16).padStart(2, "0")).join("");
-  return `${hex.slice(0, 8)}-${hex.slice(8, 12)}-${hex.slice(12, 16)}-${hex.slice(16, 20)}-${hex.slice(20)}`;
-}
 
 function draftAttachmentFromFile(file: File): DraftAttachment {
   return {

@@ -89,6 +89,7 @@ import {
   GithubPullTableRow,
   GithubTableHeader,
 } from "./GithubResourceTable";
+import { GithubStackPanel } from "./GithubStackPanel";
 import { GithubReviewDialog } from "./GithubReviewDialog";
 import { Modal } from "./Modal";
 
@@ -251,6 +252,7 @@ export function GithubPanel({
   const [notificationUnreadOnly, setNotificationUnreadOnly] = useState(false);
   const [notificationOpenOnly, setNotificationOpenOnly] = useState(false);
   const [selectedRowKey, setSelectedRowKey] = useState<string | null>(null);
+  const [stackOpen, setStackOpen] = useState(false);
   const [selectedIssue, setSelectedIssue] = useState<GithubIssue | null>(null);
   const [issueDetail, setIssueDetail] = useState<GithubIssueDetail | null>(null);
   const [issueDetailLoading, setIssueDetailLoading] = useState(false);
@@ -1412,8 +1414,11 @@ export function GithubPanel({
               </div>
 
               {error && <div className="github-inline-error" role="alert">{error}</div>}
-              <div className="github-batch-toolbar" aria-label="Review selected pull requests">
+              <div className={`github-batch-toolbar${stackOpen ? " stack-open" : ""}`} aria-label="Review selected pull requests">
                 <div className="github-batch-controls">
+                  <button type="button" className="github-primary-action" aria-expanded={stackOpen}
+                    onClick={() => setStackOpen(value => !value)}>{stackOpen ? "Back to PR reviews" : "Review stack"}</button>
+                  {!stackOpen && <>
                   <button type="button" className="github-primary-action"
                     disabled={batch.busy || agents.length === 0 || !filteredPullRequests.some(p => batch.available(p.number))}
                     onClick={() => batch.selectVisible(filteredPullRequests.map(p => p.number))}>
@@ -1428,8 +1433,9 @@ export function GithubPanel({
                     {batch.busy ? <LoaderCircle className="spin" size={16} /> : <Bot size={16} />}
                     {batch.busy ? "Starting reviews…" : `Start reviews (${batch.pending.length})`}
                   </button>
+                  </>}
                 </div>
-                <p className="github-batch-note">{agents.length === 0
+                {!stackOpen && <><p className="github-batch-note">{agents.length === 0
                   ? "Add an agent to start reviews."
                   : "Select PRs and assign an agent to each. Reviews run in Lantor; this page stays open."}</p>
                 <span role="status" className="github-batch-note">
@@ -1437,8 +1443,10 @@ export function GithubPanel({
                     && `${Object.values(batch.states).filter(s => s.status === "success").length} tasks ready. `}
                   {Object.values(batch.states).some(s => s.status === "error")
                     && "Some reviews failed. Retry the remaining selection."}
-                </span>
+                </span></>}
               </div>
+              {stackOpen && <GithubStackPanel key={`${channel.id}:${boundRepository}`} channelId={channel.id}
+                repository={boundRepository ?? ""} agents={agents} selected={batch.pending} onOpenThread={onOpenThread} />}
               {overview.review_requests.length === 0 &&
               refreshing &&
               !binding.review_queue_synced_at ? (

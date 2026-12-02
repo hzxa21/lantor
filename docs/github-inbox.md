@@ -219,3 +219,13 @@ and `github_author_repo_pr_cache`):
 tab, in Chromium, WebKit and an iPhone viewport against a synthetic API;
 `cargo test github::inbox` covers sync, marks, channel counts, background
 refresh planning, failures and account changes with a fake `gh`.
+
+### Stack Review
+
+**Review stack** opens an inline workspace in the channel's PR tab. Use the
+selected PRs or enter numbers manually in base-to-tip order. Preview verifies
+that each PR targets the previous branch at its pinned head and that every head
+contains its base. Confirm the order and choose one agent for the entire stack.
+The saved stack runs a whole-stack reading stage, each PR review, then synthesis.
+Closing the page does not interrupt it. Progress, reports and pause/resume/retry
+controls are available under **Saved stacks**. See [execution and recovery](stack-review.md).

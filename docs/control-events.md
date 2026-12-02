@@ -40,6 +40,7 @@ removed `memory_append` and `memory_compact` types get a note to edit
 | `usage` | Record token and cost usage. |
 | `profile_update` | Update the current agent profile. |
 | `reminder_create` / `reminder_cancel` | Manage visible, cancelable reminders. Recurrence is `none`, `daily`, `weekly`, or `interval` (a loop; see below). The agent prompt teaches the `reminder-create`, `reminder-cancel` and `reminder-list` context tool commands instead, which print the reminder id; the control lines remain accepted. |
+| `stack_review_stage_complete` | Persist the assigned Stack Review stage report. Requires `stack_id`, current `token`, and nonempty Markdown `report` (up to 96 KiB). Only the assigned agent and stage run may acknowledge it; duplicate or stale tokens are rejected. |
 | `task_create` / `task_status` | Create a durable task or update its status. |
 | `task_claim` | Atomically claim an unassigned task. Emit before any visible reply; the supervisor accepts one claimant per task and ignores stale claims. |
 | `task_handoff` | Transfer an active task you are currently assigned to another agent with a reason. |
@@ -248,3 +249,18 @@ from history is enough):
 ```json
 { "type": "decision_withdraw", "message_id": "6e0853de", "reason": "Settled in chat" }
 ```
+
+## Stack Review completion
+
+The stack worker sends one stage at a time, with an immutable commit manifest,
+all earlier saved reports, and a stage token. The agent reads the full stage
+message, completes only that stage and emits `stack_review_stage_complete`.
+The report is stored transactionally with the cursor advance. A successful
+provider exit, task status update, or ordinary chat response is not a completion
+receipt. The next stage waits for the previous work item to stop running.
+
+Pausing allows the active stage to submit its report but prevents later stages.
+Retry creates a new token, rejecting delayed output from the old attempt. Cancel
+rejects further receipts and prevents further stages; it does not terminate a
+currently executing provider turn. Reports are local review artifacts, not
+GitHub comments or approvals. See [Stack Review](stack-review.md).
