@@ -1,3 +1,4 @@
+import { CodeReviewPanel } from "./CodeReviewPanel";
 import { QuickReplies } from "./QuickReplies";
 import {
   ArrowDown,
@@ -196,6 +197,7 @@ export function Conversation({
   antigravitySlashCommands = [],
   topbarFleetSlot,
 }: ConversationProps) {
+  const [showCodeReviews, setShowCodeReviews] = useState(false);
   const [showChannelActions, setShowChannelActions] = useState(false);
   const [messageMenu, setMessageMenu] = useState<MessageMenuState>(null);
   const [expandedChannelMessageIds, setExpandedChannelMessageIds] = useState<Set<string>>(() => new Set());
@@ -513,6 +515,7 @@ export function Conversation({
         )}
       </header>
 
+      {showCodeReviews && channelId && <CodeReviewPanel channelId={channelId} agents={agents} onClose={() => setShowCodeReviews(false)} />}
       {!isDm && <div className="tabs">
         <button className={activeTab === "chat" ? "active" : ""} onClick={() => setActiveTab("chat")}>
           <MessageSquare size={16} /> Chat
@@ -543,6 +546,7 @@ export function Conversation({
             </button>
           </>
         )}
+        <button onClick={() => setShowCodeReviews(true)}>Code review</button>
       </div>}
 
       {activeTab === "chat" ? (

@@ -207,7 +207,15 @@ pub(crate) fn desktop_api_router(pool: SqlitePool, db_url: String) -> Router {
 
 fn web_router(state: Arc<WebState>, dist_dir: PathBuf) -> Router {
     let index = dist_dir.join("index.html");
-    let app = api_router(state);
+    let app = api_router(state.clone())
+        .route(
+            "/reviews/{id}/",
+            axum::routing::any(review_root).with_state(state.clone()),
+        )
+        .route(
+            "/reviews/{id}/{*path}",
+            axum::routing::any(review_proxy).with_state(state),
+        );
 
     let app = if index.is_file() {
         // Compression is generated once by the web build, not per request.
@@ -234,6 +242,11 @@ fn api_router(state: Arc<WebState>) -> Router {
         .route("/api/load_activity_feed", post(api_load_activity_feed))
         .route("/api/load_activity_counts", post(api_load_activity_counts))
         .route("/api/health", get(api_health))
+        .route("/api/preview_code_review", post(api_preview_code_review))
+        .route("/api/create_code_review", post(api_create_code_review))
+        .route("/api/list_code_reviews", post(api_list_code_reviews))
+        .route("/api/retry_code_review", post(api_retry_code_review))
+        .route("/api/gv_bridge", post(api_gv_bridge))
         .route("/api/local-file", get(api_local_file))
         .route("/api/local-file/download", get(api_local_file_download))
         .route(
@@ -471,7 +484,7 @@ fn api_router(state: Arc<WebState>) -> Router {
 /// every load. API responses are left untouched.
 async fn static_cache_control(request: Request, next: Next) -> Response {
     let path = request.uri().path();
-    let is_api = path.starts_with("/api/");
+    let is_api = path.starts_with("/api/") || path.starts_with("/reviews/");
     let is_hashed_asset = path.starts_with("/assets/");
     let mut response = next.run(request).await;
     if !is_api {
@@ -1921,4 +1934,132 @@ async fn api_load_github_stack(
         .await
         .map(Json)
         .map_err(api_error)
+}
+
+fn review_error(error: String) -> Response {
+    let code = if error.starts_with("unauthorized:") {
+        StatusCode::UNAUTHORIZED
+    } else if error.starts_with("conflict:") {
+        StatusCode::CONFLICT
+    } else if error.starts_with("not_found:") {
+        StatusCode::NOT_FOUND
+    } else if error.starts_with("unavailable:") {
+        StatusCode::SERVICE_UNAVAILABLE
+    } else {
+        StatusCode::BAD_REQUEST
+    };
+    (code, Json(serde_json::json!({"message":error}))).into_response()
+}
+async fn api_preview_code_review(
+    Json(request): Json<crate::review_bridge::SourceRequest>,
+) -> Result<impl IntoResponse, Response> {
+    crate::review_bridge::preview(request)
+        .await
+        .map(Json)
+        .map_err(review_error)
+}
+async fn api_create_code_review(
+    State(state): State<Arc<WebState>>,
+    Json(request): Json<crate::review_bridge::CreateRequest>,
+) -> Result<impl IntoResponse, Response> {
+    crate::review_bridge::create(&state.pool, request)
+        .await
+        .map(Json)
+        .map_err(review_error)
+}
+async fn api_list_code_reviews(
+    State(state): State<Arc<WebState>>,
+    Json(request): Json<GithubChannelRequest>,
+) -> Result<impl IntoResponse, Response> {
+    crate::review_bridge::list(&state.pool, request.channel_id)
+        .await
+        .map(Json)
+        .map_err(review_error)
+}
+async fn api_retry_code_review(
+    State(state): State<Arc<WebState>>,
+    Json(request): Json<crate::review_bridge::SessionIdRequest>,
+) -> Result<impl IntoResponse, Response> {
+    crate::review_bridge::retry_preparation(&state.pool, request.id)
+        .await
+        .map(Json)
+        .map_err(review_error)
+}
+async fn api_gv_bridge(
+    State(state): State<Arc<WebState>>,
+    headers: HeaderMap,
+    Json(request): Json<crate::review_bridge::BridgeRequest>,
+) -> Result<impl IntoResponse, Response> {
+    let token = headers
+        .get(header::AUTHORIZATION)
+        .and_then(|h| h.to_str().ok())
+        .and_then(|h| h.strip_prefix("Bearer "))
+        .unwrap_or("");
+    crate::review_bridge::bridge(&state.pool, token, request)
+        .await
+        .map(Json)
+        .map_err(review_error)
+}
+
+async fn review_root(
+    State(state): State<Arc<WebState>>,
+    axum::extract::Path(id): axum::extract::Path<Uuid>,
+    request: axum::extract::Request,
+) -> Response {
+    review_proxy(
+        State(state),
+        axum::extract::Path((id, String::new())),
+        request,
+    )
+    .await
+}
+async fn review_proxy(
+    State(state): State<Arc<WebState>>,
+    axum::extract::Path((id, path)): axum::extract::Path<(Uuid, String)>,
+    request: axum::extract::Request,
+) -> Response {
+    if let Some(origin) = request
+        .headers()
+        .get(header::ORIGIN)
+        .and_then(|v| v.to_str().ok())
+    {
+        let host = request
+            .headers()
+            .get(header::HOST)
+            .and_then(|v| v.to_str().ok())
+            .unwrap_or("");
+        if reqwest::Url::parse(origin).ok().is_none_or(|u| {
+            u.origin()
+                .ascii_serialization()
+                .split_once("://")
+                .map(|(_, h)| h)
+                != Some(host)
+        }) {
+            return (
+                StatusCode::FORBIDDEN,
+                "Cross-origin review request rejected",
+            )
+                .into_response();
+        }
+    }
+    let method = request.method().as_str().to_owned();
+    let bytes = match axum::body::to_bytes(request.into_body(), 1024 * 1024).await {
+        Ok(v) => v,
+        Err(_) => return StatusCode::PAYLOAD_TOO_LARGE.into_response(),
+    };
+    match crate::review_bridge::proxy(&state.pool, id, &path, &method, bytes.to_vec()).await {
+        Ok((status, mime, bytes)) => (
+            StatusCode::from_u16(status).unwrap_or(StatusCode::BAD_GATEWAY),
+            [
+                (header::CONTENT_TYPE, mime),
+                (header::CACHE_CONTROL, "no-store".into()),
+                (header::CONTENT_SECURITY_POLICY, "default-src 'self'; script-src 'self'; style-src 'self'; img-src 'self' data:; connect-src 'self'; frame-ancestors 'none'; base-uri 'none'; form-action 'self'".into()),
+                (header::X_CONTENT_TYPE_OPTIONS, "nosniff".into()),
+                (header::REFERRER_POLICY, "no-referrer".into()),
+            ],
+            bytes,
+        )
+            .into_response(),
+        Err(e) => review_error(e),
+    }
 }

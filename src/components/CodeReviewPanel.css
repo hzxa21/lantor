@@ -1,0 +1,20 @@
+.code-review-panel { display: grid; gap: 16px; min-width: 0; }
+.code-review-source { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 14px; }
+.code-review-source label, .code-review-confirm { display: grid; gap: 8px; min-width: 0; }
+.code-review-source input, .code-review-source select { width: 100%; min-width: 0; padding: 9px; box-sizing: border-box; }
+.code-review-confirm, .code-review-session { border: 1px solid var(--border-default); border-radius: 10px; padding: 14px; }
+.code-review-panel code, .code-review-session p { overflow-wrap: anywhere; white-space: normal; }
+.code-review-session > div, .code-review-actions { display: flex; flex-wrap: wrap; gap: 12px; justify-content: space-between; }
+.code-review-actions { margin-top: 12px; align-items: center; }
+.code-review-error { color: var(--status-danger); overflow-wrap: anywhere; }
+@media(max-width:600px) { .code-review-source { grid-template-columns: minmax(0, 1fr); } .code-review-actions button, .code-review-actions a { min-height: 42px; display: inline-flex; align-items: center; } }
+.code-review-panel { color: var(--ink-primary); font-size: var(--type-size-body); line-height: 1.5; }
+.code-review-panel p { color: var(--ink-secondary); margin: 0; }
+.code-review-panel button, .code-review-actions a { border: 1px solid var(--border-default); border-radius: 8px; padding: 8px 12px; min-height: 40px; color: var(--ink-primary); background: var(--surface-panel); cursor: pointer; text-decoration: none; font-size: var(--type-size-control); }
+.code-review-panel button:disabled { opacity: .5; cursor: default; }
+.code-review-source input, .code-review-source select { color: var(--ink-primary); background: var(--surface-panel); border: 1px solid var(--border-default); border-radius: 8px; font-size: var(--type-size-control); }
+.code-review-confirm { background: var(--state-selected); }
+.code-review-confirm label { display: flex; align-items: flex-start; gap: 10px; }
+.code-review-session { background: var(--surface-panel); }
+.code-review-session code { display: block; margin-top: 10px; color: var(--ink-secondary); }
+.code-review-panel .code-review-error { color: var(--status-danger); }

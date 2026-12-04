@@ -31,6 +31,7 @@ mod models;
 mod owner_inbox;
 mod prompts;
 mod provider_auth;
+mod review_bridge;
 mod run_log;
 mod runtime;
 mod stack_review;

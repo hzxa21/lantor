@@ -164,6 +164,7 @@ pub(crate) async fn dispatch_agent_restart_backlog(
         where t.assignee_agent_id = $1
           and t.status in ('todo', 'in_progress')
           and not exists (select 1 from github_stack_reviews s where s.task_id=t.id)
+          and not exists (select 1 from gv_sessions s where s.task_id=t.id)
           and not exists (
               select 1
               from agent_work_items w

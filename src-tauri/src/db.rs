@@ -1434,6 +1434,7 @@ pub(crate) async fn migrate(pool: &SqlitePool) -> Result<(), sqlx::Error> {
     create_foreign_key_indexes(pool).await?;
     create_performance_indexes(pool).await?;
     crate::stack_review::migrate(pool).await?;
+    crate::review_bridge::migrate(pool).await?;
 
     Ok(())
 }

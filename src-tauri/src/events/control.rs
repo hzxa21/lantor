@@ -78,6 +78,17 @@ pub(crate) enum AgentEvent {
         task_number: i64,
         status: String,
     },
+    GitViewedReady {
+        session_id: Uuid,
+        report_alias: String,
+    },
+    GitViewedReply {
+        session_id: Uuid,
+        discussion_id: Uuid,
+        revision: i64,
+        request_id: Uuid,
+        body: String,
+    },
     StackReviewStageComplete {
         stack_id: Uuid,
         token: Uuid,
@@ -776,6 +787,34 @@ pub(crate) async fn handle_agent_event(
     event: AgentEvent,
 ) -> CommandResult<String> {
     match event {
+        AgentEvent::GitViewedReady {
+            session_id,
+            report_alias,
+        } => {
+            crate::review_bridge::register(pool, agent_id, run_id, session_id, report_alias)
+                .await?;
+            Ok("Code review registered".into())
+        }
+        AgentEvent::GitViewedReply {
+            session_id,
+            discussion_id,
+            revision,
+            request_id,
+            body,
+        } => {
+            crate::review_bridge::reply(
+                pool,
+                agent_id,
+                run_id,
+                session_id,
+                discussion_id,
+                revision,
+                request_id,
+                body,
+            )
+            .await?;
+            Ok("Code review reply recorded".into())
+        }
         AgentEvent::StackReviewStageComplete {
             stack_id,
             token,

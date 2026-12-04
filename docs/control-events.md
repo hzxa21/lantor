@@ -40,6 +40,8 @@ removed `memory_append` and `memory_compact` types get a note to edit
 | `usage` | Record token and cost usage. |
 | `profile_update` | Update the current agent profile. |
 | `reminder_create` / `reminder_cancel` | Manage visible, cancelable reminders. Recurrence is `none`, `daily`, `weekly`, or `interval` (a loop; see below). The agent prompt teaches the `reminder-create`, `reminder-cancel` and `reminder-list` context tool commands instead, which print the reminder id; the control lines remain accepted. |
+| `git_viewed_ready` | Register a validated report for the assigned preparation run; requires `session_id` and `report_alias`. See [interactive reviews](git-viewed.md). |
+| `git_viewed_reply` | Reply to an assigned discussion revision with `session_id`, `discussion_id`, `revision`, `request_id`, and Markdown `body`. Run authorization and durable receipt deduplication prevent stale or duplicate publication. |
 | `stack_review_stage_complete` | Persist the assigned Stack Review stage report. Requires `stack_id`, current `token`, and nonempty Markdown `report` (up to 96 KiB). Only the assigned agent and stage run may acknowledge it; duplicate or stale tokens are rejected. |
 | `task_create` / `task_status` | Create a durable task or update its status. |
 | `task_claim` | Atomically claim an unassigned task. Emit before any visible reply; the supervisor accepts one claimant per task and ignores stale claims. |

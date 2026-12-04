@@ -1,3 +1,4 @@
+import type { ReviewInput, ReviewSource, CodeReview } from "./components/CodeReviewPanel";
 import type {
   GithubStackPull, GithubStackReview, GithubStackSummary,
   QuickReply,
@@ -318,6 +319,11 @@ export type ApiContract = {
     result: GithubRepositoryBinding;
   };
   preview_github_stack: { args: { channelId: string; pullNumbers: number[] }; result: GithubStackPull[] };
+  gv_bridge: { args: {bindingId:string;reportId:string;action:string;discussionId?:string;requestId?:string;revision?:number;body?:string;value?:boolean}; result: unknown };
+  preview_code_review: { args: ReviewInput; result: ReviewSource };
+  create_code_review: { args: {requestId:string;channelId:string;agentId:string;input:ReviewInput;confirmed:ReviewSource;previousId:string|null}; result: CodeReview };
+  list_code_reviews: { args: {channelId:string}; result: CodeReview[] };
+  retry_code_review: { args: {id:string}; result: CodeReview };
   create_github_stack: { args: { channelId: string; agentId: string; requestId: string; pulls: GithubStackPull[] }; result: GithubStackReview };
   list_github_stacks: { args: { channelId: string }; result: GithubStackSummary[] };
   load_github_stack: { args: { id: string }; result: GithubStackReview };
@@ -538,6 +544,11 @@ const API_COMMAND_NAMES = {
   load_github_issue_detail: true,
   bind_github_repository: true,
   preview_github_stack: true,
+  gv_bridge: true,
+  preview_code_review: true,
+  create_code_review: true,
+  list_code_reviews: true,
+  retry_code_review: true,
   create_github_stack: true,
   list_github_stacks: true,
   load_github_stack: true,
