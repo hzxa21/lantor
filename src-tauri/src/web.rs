@@ -2006,12 +2006,16 @@ async fn review_root(
     axum::extract::Path(id): axum::extract::Path<Uuid>,
     request: axum::extract::Request,
 ) -> Response {
-    review_proxy(
-        State(state),
-        axum::extract::Path((id, String::new())),
-        request,
-    )
-    .await
+    if request.method() != axum::http::Method::GET {
+        return StatusCode::METHOD_NOT_ALLOWED.into_response();
+    }
+    match crate::review_bridge::current(&state.pool, id).await {
+        Ok(version) => {
+            axum::response::Redirect::temporary(&format!("/reviews/{id}/versions/{version}/"))
+                .into_response()
+        }
+        Err(e) => review_error(e),
+    }
 }
 async fn review_proxy(
     State(state): State<Arc<WebState>>,
@@ -2042,6 +2046,23 @@ async fn review_proxy(
                 .into_response();
         }
     }
+    let (id, path) = if let Some(rest) = path.strip_prefix("versions/") {
+        let Some((version, resource)) = rest.split_once('/') else {
+            return StatusCode::NOT_FOUND.into_response();
+        };
+        let Ok(version) = Uuid::parse_str(version) else {
+            return StatusCode::NOT_FOUND.into_response();
+        };
+        if !crate::review_bridge::belongs(&state.pool, id, version)
+            .await
+            .unwrap_or(false)
+        {
+            return StatusCode::NOT_FOUND.into_response();
+        }
+        (version, resource.to_owned())
+    } else {
+        (id, path)
+    };
     let method = request.method().as_str().to_owned();
     let bytes = match axum::body::to_bytes(request.into_body(), 1024 * 1024).await {
         Ok(v) => v,

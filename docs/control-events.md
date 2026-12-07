@@ -266,3 +266,5 @@ Retry creates a new token, rejecting delayed output from the old attempt. Cancel
 rejects further receipts and prevents further stages; it does not terminate a
 currently executing provider turn. Reports are local review artifacts, not
 GitHub comments or approvals. See [Stack Review](stack-review.md).
+
+Incremental code-review registration uses the update session ID from its preparation inbox. The runtime validates the direct parent, confirmed source and pending update token before switching the stable entry. Historical reply assignments remain bound to their original version.

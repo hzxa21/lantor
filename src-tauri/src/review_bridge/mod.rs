@@ -6,9 +6,11 @@ use sha2::{Digest, Sha256};
 use sqlx::{Row, SqliteConnection, SqlitePool};
 use uuid::Uuid;
 mod sessions;
+mod updates;
 pub(crate) use sessions::{
     create, preview, register, retry_preparation, CreateRequest, SourceRequest,
 };
+pub(crate) use updates::{belongs, current};
 
 #[derive(Clone, Debug, Serialize, Deserialize, PartialEq)]
 #[serde(rename_all = "camelCase")]
@@ -19,7 +21,7 @@ pub(crate) struct Source {
     pub head: String,
     pub label: String,
 }
-#[derive(Clone, Serialize, Deserialize)]
+#[derive(Clone, Debug, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub(crate) struct Session {
     pub id: Uuid,
@@ -77,6 +79,8 @@ pub(crate) struct BridgeRequest {
     pub revision: Option<i64>,
     pub body: Option<String>,
     pub value: Option<bool>,
+    pub input: Option<SourceRequest>,
+    pub confirmed: Option<Source>,
 }
 fn now() -> i64 {
     chrono::Utc::now().timestamp()
@@ -90,6 +94,8 @@ pub(crate) async fn migrate(pool: &SqlitePool) -> Result<(), sqlx::Error> {
  "create table if not exists gv_discussions(id blob primary key,session_id blob not null references gv_sessions(id) on delete cascade,comment_id text not null,source_hash text not null,data text not null,pending_since integer not null,changed_at integer not null,unique(session_id,comment_id))",
  "create table if not exists gv_receipts(session_id blob not null references gv_sessions(id) on delete cascade,request_id blob not null,payload_hash text not null,result text not null,primary key(session_id,request_id))",
  "create table if not exists gv_deliveries(discussion_id blob not null references gv_discussions(id) on delete cascade,revision integer not null,inbox_id blob not null,primary key(discussion_id,revision))",
+ "create table if not exists gv_entries(id blob primary key references gv_sessions(id),active_id blob not null references gv_sessions(id),pending_id blob references gv_sessions(id))",
+ "create table if not exists gv_updates(version_id blob primary key references gv_sessions(id),entry_id blob not null references gv_sessions(id),parent_id blob not null references gv_sessions(id))",
  "create index if not exists gv_sessions_channel on gv_sessions(channel_id,created_at)"
  ]{sqlx::query(sql).execute(pool).await?;}
     Ok(())
@@ -106,17 +112,24 @@ async fn read(conn: &mut SqliteConnection, id: Uuid) -> CommandResult<Session> {
 pub(crate) async fn load(pool: &SqlitePool, id: Uuid) -> CommandResult<Session> {
     read(&mut *pool.acquire().await.map_err(to_string)?, id).await
 }
-pub(crate) async fn list(pool: &SqlitePool, channel: Uuid) -> CommandResult<Vec<Session>> {
+pub(crate) async fn list(pool: &SqlitePool, channel: Uuid) -> CommandResult<Vec<Value>> {
     let rows: Vec<String> = sqlx::query_scalar(
-        "select data from gv_sessions where channel_id=? order by created_at desc limit 50",
+        "select data from gv_sessions where channel_id=? and id not in (select version_id from gv_updates) order by created_at desc limit 50",
     )
     .bind(channel)
     .fetch_all(pool)
     .await
     .map_err(to_string)?;
-    rows.iter()
-        .map(|s| serde_json::from_str(s).map_err(to_string))
-        .collect()
+    let mut result = vec![];
+    for row in rows {
+        let original: Session = serde_json::from_str(&row).map_err(to_string)?;
+        let id = updates::current(pool, original.id).await?;
+        let active = load(pool, id).await?;
+        let mut value = serde_json::to_value(&active).map_err(to_string)?;
+        value["entryId"] = json!(original.id);
+        result.push(value);
+    }
+    Ok(result)
 }
 async fn save(conn: &mut SqliteConnection, s: &mut Session) -> CommandResult<()> {
     let old = s.revision;
@@ -307,7 +320,7 @@ async fn status(pool: &SqlitePool, s: &Session) -> CommandResult<Value> {
         .map_err(to_string)?;
     let ds = discussions(&mut *pool.acquire().await.map_err(to_string)?, s.id).await?;
     Ok(
-        json!({"enabled":true,"bindingId":s.id,"revision":s.revision,"agent":agent.unwrap_or_else(||"Removed agent".into()),"paused":s.paused,"status":s.status,"error":s.error,"threadRootId":s.thread_root_id,"channelId":s.channel_id,"conversationUrl":format!("/#/message/{}",s.thread_root_id),"discussions":ds}),
+        json!({"enabled":true,"bindingId":s.id,"revision":s.revision,"agent":agent.unwrap_or_else(||"Removed agent".into()),"paused":s.paused,"status":s.status,"error":s.error,"threadRootId":s.thread_root_id,"channelId":s.channel_id,"conversationUrl":format!("/#/message/{}",s.thread_root_id),"discussions":ds,"update":updates::info(pool,s).await?}),
     )
 }
 /// Called only by the bound git-viewed server, never with an owner-controlled callback URL.
@@ -336,6 +349,40 @@ pub(crate) async fn bridge(
     }
     if req.action == "load" {
         return status(pool, &s).await;
+    }
+    if req.action == "update_preview" {
+        return serde_json::to_value(preview(req.input.ok_or("input required")?).await?)
+            .map_err(to_string);
+    }
+    if req.action == "update" {
+        return serde_json::to_value(
+            updates::create(
+                pool,
+                CreateRequest {
+                    request_id: req.request_id.ok_or("requestId required")?,
+                    channel_id: s.channel_id,
+                    agent_id: s.agent_id,
+                    input: req.input.ok_or("input required")?,
+                    confirmed: req.confirmed.ok_or("confirmed source required")?,
+                    previous_id: Some(s.id),
+                },
+            )
+            .await?,
+        )
+        .map_err(to_string);
+    }
+    if req.action == "retry_update" {
+        let root = updates::entry(pool, s.id).await?;
+        let id: Option<Uuid> = sqlx::query_scalar("select pending_id from gv_entries where id=?")
+            .bind(root)
+            .fetch_optional(pool)
+            .await
+            .map_err(to_string)?
+            .flatten();
+        return serde_json::to_value(
+            retry_preparation(pool, id.ok_or("No pending update")?).await?,
+        )
+        .map_err(to_string);
     }
     let request = req.request_id.ok_or("requestId is required")?;
     let signature = digest(
@@ -674,11 +721,15 @@ pub(crate) async fn proxy(
             "" | "index.html"
                 | "app.js"
                 | "styles.css"
+                | "syntax-worker.js"
                 | "api/report"
                 | "api/comments"
                 | "api/lantor"
         ),
-        "POST" => matches!(path, "api/diff" | "api/comments" | "api/lantor"),
+        "POST" => matches!(
+            path,
+            "api/diff" | "api/source" | "api/comments" | "api/lantor"
+        ),
         "PUT" => path == "api/viewed",
         "DELETE" => path.strip_prefix("api/comments/").is_some_and(|p| {
             !p.is_empty() && p.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'-')

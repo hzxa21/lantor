@@ -9,8 +9,12 @@ until their private checkout is prepared; these retention refs do not change the
 checked-out branch or worktree. The
 agent prepares a sealed report in an isolated checkout; a normal final message
 or provider exit is not proof that a report exists. Failed preparation is
-visible and can be retried. New version creates another pinned report in the
-same logical session; earlier versions and their discussions remain accessible.
+visible and can be retried. Update review prepares an incremental child in the same store, task and thread.
+The stable review link selects the active version; explicit version URLs remain
+pinned. Viewed state follows git-viewed lineage proofs; old discussions stay on
+their original report. Preparation or activation failure keeps the previous
+version readable. A failed attempt can be retried; concurrent updates conflict.
+The page offers the ready version without discarding unsent drafts.
 
 **Open review** uses `/reviews/<session-id>/` on the existing Lantor origin,
 including on phones. It proxies only the registered report's browser resources;
@@ -52,7 +56,8 @@ owner-only file through `GIT_VIEWED_LANTOR_BINDING`, never through a URL or an
 agent prompt. Keep this directory private to the owner. Git-viewed report/store
 schemas and ordinary CLI comments remain unchanged. Discussion metadata and
 agent replies live in `gv_sessions`, `gv_discussions`, `gv_receipts` and
-`gv_deliveries` in Lantor's database. Back up both databases and pinned checkout.
+`gv_deliveries` in Lantor's database. Stable entries and update attempts use
+`gv_entries` and `gv_updates`; existing session records are not rewritten. Back up both databases and pinned checkout.
 A stopped managed report server is restarted at the same report identity;
 unexpected live identity changes fail closed and surface an error.
 

@@ -126,6 +126,8 @@ fn request(s: &Session, d: &Discussion, action: &str, id: Uuid) -> BridgeRequest
         revision: Some(d.revision),
         body: Some("Follow-up".into()),
         value: Some(true),
+        input: None,
+        confirmed: None,
     }
 }
 #[tokio::test]
@@ -491,4 +493,109 @@ async fn real_managed_server_registration_proxy_and_recovery() {
         .status
         .success());
     drop_test_schema(pool, path).await;
+}
+
+#[tokio::test]
+async fn in_place_update_preserves_entry_thread_and_discussions_and_rejects_races() {
+    let (pool, path, mut s, snapshot, server) = setup().await;
+    let repo = std::env::temp_dir().join(format!("lantor-update-test-{}", Uuid::new_v4()));
+    std::fs::create_dir_all(&repo).unwrap();
+    let git = |args: &[&str]| {
+        let out = std::process::Command::new("git")
+            .arg("-C")
+            .arg(&repo)
+            .args(args)
+            .env("GIT_AUTHOR_NAME", "Fixture")
+            .env("GIT_AUTHOR_EMAIL", "fixture@example.test")
+            .env("GIT_COMMITTER_NAME", "Fixture")
+            .env("GIT_COMMITTER_EMAIL", "fixture@example.test")
+            .output()
+            .unwrap();
+        assert!(
+            out.status.success(),
+            "{}",
+            String::from_utf8_lossy(&out.stderr)
+        );
+        String::from_utf8(out.stdout).unwrap().trim().to_string()
+    };
+    git(&["init"]);
+    std::fs::write(repo.join("code.rs"), "fn first() {}\n").unwrap();
+    git(&["add", "."]);
+    git(&["commit", "-m", "first"]);
+    let base = git(&["rev-parse", "HEAD"]);
+    std::fs::write(repo.join("code.rs"), "fn first() {}\nfn second() {}\n").unwrap();
+    git(&["commit", "-am", "second"]);
+    let head = git(&["rev-parse", "HEAD"]);
+    s.source.repository = repo.to_string_lossy().into_owned();
+    s.source.base = base.clone();
+    s.source.head = base.clone();
+    s.workspace = repo.to_string_lossy().into_owned();
+    save(&mut pool.acquire().await.unwrap(), &mut s)
+        .await
+        .unwrap();
+    {
+        let mut snap = snapshot.write().await;
+        snap["baseCommit"] = json!(base);
+        snap["headCommit"] = json!(base);
+    }
+    sync(&pool, &s).await.unwrap();
+    let discussion = ds(&pool, &s).await;
+    let id = Uuid::new_v4();
+    let input = SourceRequest {
+        kind: "local".into(),
+        repository: s.source.repository.clone(),
+        base_ref: base.clone(),
+        head_ref: head,
+    };
+    let confirmed = preview(input.clone()).await.unwrap();
+    let request = |id| CreateRequest {
+        request_id: id,
+        channel_id: s.channel_id,
+        agent_id: s.agent_id,
+        input: input.clone(),
+        confirmed: confirmed.clone(),
+        previous_id: Some(s.id),
+    };
+    let child = updates::create(&pool, request(id)).await.unwrap();
+    assert_eq!(child.thread_root_id, s.thread_root_id);
+    assert_eq!(child.task_id, s.task_id);
+    assert_eq!(child.workspace, s.workspace);
+    assert_eq!(updates::current(&pool, s.id).await.unwrap(), s.id);
+    assert_eq!(updates::create(&pool, request(id)).await.unwrap().id, id);
+    assert!(updates::create(&pool, request(Uuid::new_v4()))
+        .await
+        .unwrap_err()
+        .contains("conflict"));
+    let mut failed = load(&pool, id).await.unwrap();
+    failed.status = "failed".into();
+    save(&mut pool.acquire().await.unwrap(), &mut failed)
+        .await
+        .unwrap();
+    assert_eq!(updates::current(&pool, s.id).await.unwrap(), s.id);
+    retry_preparation(&pool, id).await.unwrap();
+    let mut tx = pool.begin_with("BEGIN IMMEDIATE").await.unwrap();
+    updates::activate(&mut tx, id).await.unwrap();
+    tx.rollback().await.unwrap();
+    assert_eq!(updates::current(&pool, s.id).await.unwrap(), s.id);
+    let mut tx = pool.begin_with("BEGIN IMMEDIATE").await.unwrap();
+    updates::activate(&mut tx, id).await.unwrap();
+    tx.commit().await.unwrap();
+    assert_eq!(updates::current(&pool, s.id).await.unwrap(), id);
+    assert!(updates::activate(&mut pool.acquire().await.unwrap(), id)
+        .await
+        .is_err());
+    assert_eq!(ds(&pool, &s).await.id, discussion.id);
+    assert!(discussions(&mut pool.acquire().await.unwrap(), id)
+        .await
+        .unwrap()
+        .is_empty());
+    assert!(updates::belongs(&pool, s.id, id).await.unwrap());
+    assert!(!updates::belongs(&pool, Uuid::new_v4(), id).await.unwrap());
+    let listed = list(&pool, s.channel_id).await.unwrap();
+    assert_eq!(listed.len(), 1);
+    assert_eq!(listed[0]["entryId"], json!(s.id));
+    assert_eq!(listed[0]["id"], json!(id));
+    server.abort();
+    drop_test_schema(pool, path).await;
+    std::fs::remove_dir_all(repo).unwrap();
 }
