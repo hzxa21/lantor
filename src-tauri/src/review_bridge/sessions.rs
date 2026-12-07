@@ -571,7 +571,23 @@ pub(super) async fn recover_server(pool: &SqlitePool, s: &Session) -> CommandRes
     };
     let url = loopback(url)?;
     match client()?.get(url).send().await {
-        Err(e) if e.is_connect() => {
+        Err(e) if e.is_connect() || e.is_timeout() => {
+            // A dropped loopback connection may time out rather than be refused.
+            // Never replace an instance still claimed live by managed discovery.
+            if e.is_timeout() {
+                let mut discover = Command::new(binary()?);
+                discover
+                    .arg("--store")
+                    .arg(Path::new(&s.workspace).join("review.sqlite"))
+                    .args(["server", "list"]);
+                let servers: Vec<Value> =
+                    serde_json::from_str(&command(discover).await?).map_err(to_string)?;
+                if servers.iter().any(|v| {
+                    v["instance"].as_str() == s.instance_id.as_deref() && v["state"] == "active"
+                }) {
+                    return Err("Managed review is still live but unreachable; retry after connectivity recovers".into());
+                }
+            }
             activate(
                 pool,
                 load(pool, s.id).await?,

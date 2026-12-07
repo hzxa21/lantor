@@ -484,7 +484,15 @@ async fn real_managed_server_registration_proxy_and_recovery() {
     };
     assert!(stop(s.instance_id.as_deref().unwrap()).status.success());
     // Stop receipt waits for shutdown; recovery validates the immutable report again.
-    sessions::recover_server(&pool, &s).await.unwrap();
+    // A dropped response can time out after process exit instead of refusing TCP.
+    // Discovery must prove the old instance is no longer active before recovery.
+    let blackhole = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let mut disconnected = s.clone();
+    disconnected.server_url = Some(format!("http://{}/", blackhole.local_addr().unwrap()));
+    sessions::recover_server(&pool, &disconnected)
+        .await
+        .unwrap();
+    drop(blackhole);
     let current = load(&pool, s.id).await.unwrap();
     assert_ne!(current.instance_id, s.instance_id);
     assert_eq!(current.report_id, s.report_id);
