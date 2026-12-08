@@ -15,7 +15,7 @@ also appear in [`.env.example`](../.env.example).
 
 | Variable | Default | Purpose |
 | --- | --- | --- |
-| `LANTOR_WEB_PUBLIC_URL` | derived from `LANTOR_WEB_BIND` | Public base URL Lantor uses when generating links that point at itself. Set this to the HTTPS URL when using Tailscale Serve or an authenticated Cloudflare Tunnel. |
+| `LANTOR_WEB_PUBLIC_URL` | `$XDG_CONFIG_HOME/lantor/web-public-url`, then derived from `LANTOR_WEB_BIND` | Public base URL Lantor uses when generating links that point at itself. Set this to the HTTPS URL when using Tailscale Serve or an authenticated Cloudflare Tunnel. |
 | `LANTOR_WEB_DIST` | auto-detected `dist/` next to the repo or current working directory | Override the static web bundle directory served by the desktop process. Useful when running a packaged build from a custom location. |
 | `LANTOR_FILE_ROOTS` | agent working directories and backend launch directory only | Additional directories allowed for file previews and downloads; OS path-list separator. See Local file links below. |
 

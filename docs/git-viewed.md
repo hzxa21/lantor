@@ -85,3 +85,18 @@ sealed git-viewed report with a synthetic callback. No test starts a real review
 agent or writes to GitHub. The optional `real_managed_server_registration_proxy_and_recovery`
 Rust test also validates the integration CLI and requires an explicitly supplied
 isolated fixture via `LANTOR_TEST_REVIEW_WORKSPACE` and `LANTOR_GIT_VIEWED_BIN`.
+
+## Local and public links
+
+Each saved review exposes Local review and Public review links to the same stable
+entry, including after incremental updates. Registration posts the two links in
+the original Lantor thread; preparation and comment-response prompts supply them
+to the responsible agent. Recovery does not post another ready message. Local
+URLs use localhost and the configured web port, for use on the Lantor host.
+
+Configure the public origin with LANTOR_WEB_PUBLIC_URL, or place its HTTP(S)
+origin in $XDG_CONFIG_HOME/lantor/web-public-url (default ~/.config/lantor/web-public-url).
+An explicit environment value takes precedence. Credentials, query strings,
+fragments and path prefixes are rejected. With no valid public origin, Lantor
+shows that it is unconfigured instead of inventing a public link. This setting
+only formats links; it does not create a tunnel or change access controls.

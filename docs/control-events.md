@@ -268,3 +268,5 @@ currently executing provider turn. Reports are local review artifacts, not
 GitHub comments or approvals. See [Stack Review](stack-review.md).
 
 Incremental code-review registration uses the update session ID from its preparation inbox. The runtime validates the direct parent, confirmed source and pending update token before switching the stable entry. Historical reply assignments remain bound to their original version.
+
+Successful first git_viewed_ready registration posts local/public stable review links in the original thread. Recovery does not duplicate that notice. Agent preparation and response context includes both configured access links.

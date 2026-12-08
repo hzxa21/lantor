@@ -449,6 +449,13 @@ async fn real_managed_server_registration_proxy_and_recovery() {
         .unwrap();
     let s = load(&pool, s.id).await.unwrap();
     assert_eq!(s.status, "ready");
+    let ready_message:String=sqlx::query_scalar("select body from messages where thread_root_id=? and body like 'Review ready%' order by rowid desc limit 1").bind(s.thread_root_id).fetch_one(&pool).await.unwrap();
+    assert!(ready_message.contains(&format!("/reviews/{}/", s.id)));
+    assert!(ready_message.contains("Local review"));
+    assert!(ready_message.contains("Public review"));
+    if let Some(public) = links::for_entry(s.id).public {
+        assert!(ready_message.contains(&public));
+    }
     let snapshot = fetch_snapshot(&pool, &s).await.unwrap();
     assert_eq!(snapshot["headCommit"], source["head"]);
     let (code, mime, body) = proxy(&pool, s.id, "", "GET", vec![]).await.unwrap();
@@ -603,6 +610,10 @@ async fn in_place_update_preserves_entry_thread_and_discussions_and_rejects_race
     assert_eq!(listed.len(), 1);
     assert_eq!(listed[0]["entryId"], json!(s.id));
     assert_eq!(listed[0]["id"], json!(id));
+    assert!(listed[0]["links"]["local"]
+        .as_str()
+        .unwrap()
+        .ends_with(&format!("/reviews/{}/", s.id)));
     server.abort();
     drop_test_schema(pool, path).await;
     std::fs::remove_dir_all(repo).unwrap();

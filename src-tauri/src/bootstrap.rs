@@ -31,11 +31,8 @@ use crate::{
 };
 
 fn configured_web_base_url() -> Option<String> {
-    if let Ok(value) = env::var("LANTOR_WEB_PUBLIC_URL") {
-        let trimmed = value.trim().trim_end_matches('/').to_owned();
-        if !trimmed.is_empty() {
-            return Some(trimmed);
-        }
+    if let Some(value) = crate::review_bridge::links::configured_public_base() {
+        return Some(value);
     }
     let bind = web::resolve_web_bind()?;
     let addr = bind.parse::<SocketAddr>().ok()?;
