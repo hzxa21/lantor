@@ -128,7 +128,7 @@ pub(crate) async fn preview(r: SourceRequest) -> CommandResult<Source> {
         label: url.to_string(),
     })
 }
-fn binary() -> CommandResult<PathBuf> {
+pub(super) fn binary() -> CommandResult<PathBuf> {
     let path = std::env::var("LANTOR_GIT_VIEWED_BIN")
         .map(PathBuf::from)
         .unwrap_or_else(|_| {
@@ -144,7 +144,7 @@ fn binary() -> CommandResult<PathBuf> {
     }
     Ok(path)
 }
-async fn workspace(pool: &SqlitePool, id: Uuid) -> CommandResult<PathBuf> {
+pub(super) async fn workspace(pool: &SqlitePool, id: Uuid) -> CommandResult<PathBuf> {
     let rows = sqlx::query("pragma database_list")
         .fetch_all(pool)
         .await
@@ -160,6 +160,15 @@ async fn workspace(pool: &SqlitePool, id: Uuid) -> CommandResult<PathBuf> {
         .ok_or("Database directory missing")?
         .join("review-sessions")
         .join(id.to_string()))
+}
+pub(super) async fn create_workspace(dir: &Path) -> CommandResult<()> {
+    tokio::fs::create_dir_all(dir).await.map_err(to_string)?;
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        std::fs::set_permissions(dir, std::fs::Permissions::from_mode(0o700)).map_err(to_string)?;
+    }
+    Ok(())
 }
 pub(crate) async fn create(pool: &SqlitePool, r: CreateRequest) -> CommandResult<Session> {
     if let Ok(s) = load(pool, r.request_id).await {
@@ -183,13 +192,7 @@ pub(crate) async fn create(pool: &SqlitePool, r: CreateRequest) -> CommandResult
         r.request_id
     };
     let dir = workspace(pool, r.request_id).await?;
-    tokio::fs::create_dir_all(&dir).await.map_err(to_string)?;
-    #[cfg(unix)]
-    {
-        use std::os::unix::fs::PermissionsExt;
-        std::fs::set_permissions(&dir, std::fs::Permissions::from_mode(0o700))
-            .map_err(to_string)?;
-    }
+    create_workspace(&dir).await?;
     retain_source(&source, r.request_id).await?;
     let mut tx = pool
         .begin_with("BEGIN IMMEDIATE")
@@ -220,7 +223,7 @@ pub(crate) async fn create(pool: &SqlitePool, r: CreateRequest) -> CommandResult
         active_inbox: None,
         revision: 0,
     };
-    sqlx::query("insert into gv_sessions(id,channel_id,agent_id,task_id,data,secret,created_at) values (?,?,?,?,?,?,?)").bind(s.id).bind(s.channel_id).bind(s.agent_id).bind(task).bind(serde_json::to_string(&s).map_err(to_string)?).bind(format!("{}{}",Uuid::new_v4().simple(),Uuid::new_v4().simple())).bind(now()).execute(&mut *tx).await.map_err(to_string)?;
+    insert_session(&mut tx, &s).await?;
     sqlx::query(
         "insert into channel_members(channel_id,agent_id) values (?,?) on conflict do nothing",
     )
@@ -238,6 +241,27 @@ pub(crate) async fn create(pool: &SqlitePool, r: CreateRequest) -> CommandResult
     .await?;
     tx.commit().await.map_err(to_string)?;
     Ok(s)
+}
+pub(super) async fn insert_session(conn: &mut SqliteConnection, s: &Session) -> CommandResult<()> {
+    sqlx::query(
+        "insert into gv_sessions(id,channel_id,agent_id,task_id,data,secret,created_at)
+         values (?,?,?,?,?,?,?)",
+    )
+    .bind(s.id)
+    .bind(s.channel_id)
+    .bind(s.agent_id)
+    .bind(s.task_id)
+    .bind(serde_json::to_string(s).map_err(to_string)?)
+    .bind(format!(
+        "{}{}",
+        Uuid::new_v4().simple(),
+        Uuid::new_v4().simple()
+    ))
+    .bind(now())
+    .execute(conn)
+    .await
+    .map_err(to_string)?;
+    Ok(())
 }
 pub(super) fn same_request(s: Session, r: &CreateRequest) -> CommandResult<Session> {
     if s.channel_id != r.channel_id
@@ -373,8 +397,30 @@ pub(super) async fn recover_preparation(pool: &SqlitePool, s: &Session) -> Comma
     if s.status != "preparing" || s.active_inbox.is_some() {
         return Ok(());
     }
+    if attachments::attached(&mut tx, s.task_id).await?
+        && attachments::task_work_pending(&mut tx, s.task_id).await?
+    {
+        return Ok(());
+    }
     let message:Uuid=sqlx::query_scalar("insert into messages(channel_id,thread_root_id,sender_name,sender_role,body,is_task) values (?,?,'Lantor','system',?,false) returning id").bind(s.channel_id).bind(s.thread_root_id).bind(&body).fetch_one(&mut *tx).await.map_err(to_string)?;
-    let inbox:Uuid=sqlx::query_scalar("insert into agent_inbox_items(agent_id,channel_id,thread_root_id,source_message_id,task_id,kind,priority,state,title,body_preview) values (?,?,?,?,?,'task_assigned',90,'unread','Prepare code review',?) returning id").bind(s.agent_id).bind(s.channel_id).bind(s.thread_root_id).bind(message).bind(s.task_id).bind(body).fetch_one(&mut *tx).await.map_err(to_string)?;
+    let payload = review_inbox_payload(&mut tx, s.task_id).await?;
+    let inbox: Uuid = sqlx::query_scalar(
+        "insert into agent_inbox_items(
+             agent_id,channel_id,thread_root_id,source_message_id,task_id,kind,
+             priority,state,title,body_preview,payload
+         ) values (?,?,?,?,?,'task_assigned',90,'unread',?,?,?) returning id",
+    )
+    .bind(s.agent_id)
+    .bind(s.channel_id)
+    .bind(s.thread_root_id)
+    .bind(message)
+    .bind(s.task_id)
+    .bind("Prepare code review")
+    .bind(body)
+    .bind(payload)
+    .fetch_one(&mut *tx)
+    .await
+    .map_err(to_string)?;
     s.active_inbox = Some(inbox);
     save(&mut tx, &mut s).await?;
     tx.commit().await.map_err(to_string)?;
@@ -543,11 +589,13 @@ async fn activate(pool: &SqlitePool, mut s: Session, alias: String) -> CommandRe
         s.status = "ready".into();
         s.error = None;
         save(&mut tx, &mut s).await?;
-        sqlx::query("update tasks set status='in_review',version=version+1 where id=?")
-            .bind(s.task_id)
-            .execute(&mut *tx)
-            .await
-            .map_err(to_string)?;
+        if !attachments::attached(&mut tx, s.task_id).await? {
+            sqlx::query("update tasks set status='in_review',version=version+1 where id=?")
+                .bind(s.task_id)
+                .execute(&mut *tx)
+                .await
+                .map_err(to_string)?;
+        }
         enqueue_ui_event_in_tx(
             &mut tx,
             &UiEvent::Refresh {

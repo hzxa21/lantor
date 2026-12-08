@@ -1,3 +1,4 @@
+import { TaskCodeReviewDialog } from "./TaskCodeReview";
 import {
   Bell,
   CircleDot,
@@ -219,6 +220,7 @@ export function GithubPanel({
   onMarkInboxDone,
   onMarkRepositoryRead,
 }: GithubPanelProps) {
+  const [interactiveReviewTaskId, setInteractiveReviewTaskId] = useState<string | null>(null);
   const [overview, setOverview] = useState<GithubChannelOverview | null>(
     () => getCachedGithubOverview(channel.id),
   );
@@ -1523,6 +1525,9 @@ export function GithubPanel({
                         key={pullRequest.number}
                         repository={binding.name_with_owner}
                         pullRequest={linked}
+                        onInteractiveReview={linked.linked_task_id
+                          ? () => setInteractiveReviewTaskId(linked.linked_task_id)
+                          : undefined}
                         reviewBatchControl={batch.available(pullRequest.number) && (
                           <div className="github-review-assignment">
                             <label className="github-review-select">
@@ -1835,6 +1840,8 @@ export function GithubPanel({
         </div>
       </Modal>
 
+      {interactiveReviewTaskId && <TaskCodeReviewDialog channelId={channel.id} taskId={interactiveReviewTaskId}
+        onClose={() => setInteractiveReviewTaskId(null)} />}
       <GithubReviewDialog
         target={reviewTarget && binding
           ? { repository: binding.name_with_owner, ...reviewTarget }

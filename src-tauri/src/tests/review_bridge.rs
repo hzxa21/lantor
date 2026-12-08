@@ -444,6 +444,17 @@ async fn real_managed_server_registration_proxy_and_recovery() {
         .execute(&pool)
         .await
         .unwrap();
+    sqlx::query("insert into gv_task_attachments(task_id,entry_id) values (?,?)")
+        .bind(s.task_id)
+        .bind(s.id)
+        .execute(&pool)
+        .await
+        .unwrap();
+    sqlx::query("update tasks set status='done',version=7 where id=?")
+        .bind(s.task_id)
+        .execute(&pool)
+        .await
+        .unwrap();
     register(&pool, s.agent_id, r, s.id, "bridge-e2e".into())
         .await
         .unwrap();
@@ -456,6 +467,12 @@ async fn real_managed_server_registration_proxy_and_recovery() {
     if let Some(public) = links::for_entry(s.id).public {
         assert!(ready_message.contains(&public));
     }
+    let task_state: (String, i64) = sqlx::query_as("select status,version from tasks where id=?")
+        .bind(s.task_id)
+        .fetch_one(&pool)
+        .await
+        .unwrap();
+    assert_eq!(task_state, ("done".into(), 7));
     let snapshot = fetch_snapshot(&pool, &s).await.unwrap();
     assert_eq!(snapshot["headCommit"], source["head"]);
     let (code, mime, body) = proxy(&pool, s.id, "", "GET", vec![]).await.unwrap();

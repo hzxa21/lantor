@@ -22,6 +22,22 @@ it cannot forward arbitrary URLs, bridge snapshots or server-control requests.
 The git-viewed server stays on loopback. The Lantor server must retain its usual
 trusted access configuration; this feature does not add a public hosting mode.
 
+## Attach to an existing GitHub review
+
+Use **Interactive review** on a linked PR card or in its Lantor task thread.
+Preview the current PR commits and confirm preparation. Lantor reuses the
+original task, thread and assignee, and posts its local and public review
+links in that thread. The original task's status and GitHub review anchor
+are independent of git-viewed preparation and comments. Wait for queued
+or running work on the original task to finish before attaching.
+
+The first confirmation reserves one interactive review per task. Reopening
+the dialog shows preparation, retry or the existing links. Incremental
+updates use **Update review** on the report and keep the same links.
+The original thread remains available as review context. GitHub's review
+comments stay on GitHub, and this path prepares a report through the existing
+git-viewed workflow.
+
 ## Comments and replies
 
 The assigned agent receives new owner comments automatically, and replies are

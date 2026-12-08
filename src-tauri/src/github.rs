@@ -2287,6 +2287,11 @@ pub(crate) async fn rereview_github_review_task_record(
     }
     let thread_root_id: Uuid = row.get("thread_root_id");
     let task_id: Uuid = row.get("task_id");
+    if crate::review_bridge::has_preparation(&mut transaction, task_id).await? {
+        return Err(
+            "Interactive review preparation is already queued or running for this task".into(),
+        );
+    }
     let task_number: i64 = row.get("number");
     let owner_display_name =
         sqlx::query_scalar::<_, String>("select display_name from owner_profile where id = 1")

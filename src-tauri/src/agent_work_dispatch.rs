@@ -164,7 +164,11 @@ pub(crate) async fn dispatch_agent_restart_backlog(
         where t.assignee_agent_id = $1
           and t.status in ('todo', 'in_progress')
           and not exists (select 1 from github_stack_reviews s where s.task_id=t.id)
-          and not exists (select 1 from gv_sessions s where s.task_id=t.id)
+          and not exists (
+              select 1 from gv_sessions s where s.task_id=t.id
+              and (json_extract(s.data,'$.status')='preparing'
+                  or not exists (select 1 from gv_task_attachments a where a.task_id=s.task_id))
+          )
           and not exists (
               select 1
               from agent_work_items w
@@ -463,6 +467,10 @@ pub(crate) async fn mark_task_after_work_item_finished(
         from agent_work_items w
         join tasks t on t.id = w.task_id
         where w.id = $1
+          and not exists (
+              select 1 from agent_inbox_items i
+              where i.id=w.inbox_item_id and json_extract(i.payload,'$.source_kind')='attached_code_review'
+          )
         "#,
     )
     .bind(work_item_id)

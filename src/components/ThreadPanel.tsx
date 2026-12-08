@@ -1,3 +1,4 @@
+import { TaskCodeReviewAction } from "./TaskCodeReview";
 import { QuickReplies } from "./QuickReplies";
 import { ArrowDown, ArrowLeft, ArrowRight, CheckCircle2, Columns2, Crosshair, FileImage, Hash, Maximize2, MessageSquare, MoreHorizontal, Paperclip, RotateCcw, Search, Send, X } from "lucide-react";
 import { useEffect, useLayoutEffect, useMemo, useRef, useState, type ClipboardEvent, type DragEvent, type KeyboardEvent, type PointerEvent as ReactPointerEvent, type ReactNode, type TextareaHTMLAttributes, type WheelEvent as ReactWheelEvent } from "react";
@@ -1185,6 +1186,7 @@ export function ThreadPanel({
                   </button>
                 ))}
               </div>
+              {channel && <TaskCodeReviewAction key={activeTask.id} channelId={channel.id} taskId={activeTask.id} />}
               {showTaskReviewActions && (
                 <div className="task-review-actions" aria-label={`Review task #${activeTask.number}`}>
                   <button type="button" onClick={() => updateTaskStatus(activeTask, "done")}>

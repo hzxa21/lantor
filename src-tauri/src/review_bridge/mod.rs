@@ -5,6 +5,10 @@ use serde_json::{json, Value};
 use sha2::{Digest, Sha256};
 use sqlx::{Row, SqliteConnection, SqlitePool};
 use uuid::Uuid;
+mod attachments;
+pub(crate) use attachments::{
+    attach_review, has_preparation, load_task_review, AttachReviewRequest, ReviewTaskRequest,
+};
 pub(crate) mod links;
 mod sessions;
 mod updates;
@@ -97,6 +101,7 @@ pub(crate) async fn migrate(pool: &SqlitePool) -> Result<(), sqlx::Error> {
  "create table if not exists gv_deliveries(discussion_id blob not null references gv_discussions(id) on delete cascade,revision integer not null,inbox_id blob not null,primary key(discussion_id,revision))",
  "create table if not exists gv_entries(id blob primary key references gv_sessions(id),active_id blob not null references gv_sessions(id),pending_id blob references gv_sessions(id))",
  "create table if not exists gv_updates(version_id blob primary key references gv_sessions(id),entry_id blob not null references gv_sessions(id),parent_id blob not null references gv_sessions(id))",
+ "create table if not exists gv_task_attachments(task_id blob primary key references tasks(id) on delete cascade,entry_id blob not null unique references gv_sessions(id) on delete cascade)",
  "create index if not exists gv_sessions_channel on gv_sessions(channel_id,created_at)"
  ]{sqlx::query(sql).execute(pool).await?;}
     Ok(())
@@ -126,12 +131,15 @@ pub(crate) async fn list(pool: &SqlitePool, channel: Uuid) -> CommandResult<Vec<
         let original: Session = serde_json::from_str(&row).map_err(to_string)?;
         let id = updates::current(pool, original.id).await?;
         let active = load(pool, id).await?;
-        let mut value = serde_json::to_value(&active).map_err(to_string)?;
-        value["entryId"] = json!(original.id);
-        value["links"] = serde_json::to_value(links::for_entry(original.id)).map_err(to_string)?;
-        result.push(value);
+        result.push(session_view(active, original.id)?);
     }
     Ok(result)
+}
+fn session_view(session: Session, entry: Uuid) -> CommandResult<Value> {
+    let mut value = serde_json::to_value(session).map_err(to_string)?;
+    value["entryId"] = json!(entry);
+    value["links"] = serde_json::to_value(links::for_entry(entry)).map_err(to_string)?;
+    Ok(value)
 }
 async fn save(conn: &mut SqliteConnection, s: &mut Session) -> CommandResult<()> {
     let old = s.revision;
@@ -594,6 +602,16 @@ pub(crate) async fn reply(
     tx.commit().await.map_err(to_string)?;
     Ok(())
 }
+async fn review_inbox_payload(
+    conn: &mut SqliteConnection,
+    task: Uuid,
+) -> CommandResult<&'static str> {
+    if attachments::attached(conn, task).await? {
+        Ok(r#"{"source_kind":"attached_code_review"}"#)
+    } else {
+        Ok("{}")
+    }
+}
 fn active(s: &str) -> bool {
     matches!(s, "queued" | "running" | "starting" | "cancelling")
 }
@@ -651,7 +669,24 @@ async fn pump(pool: &SqlitePool, s: &Session) -> CommandResult<()> {
         body.push_str(&format!("\nDiscussion {} revision {} at {}:{} ({})\nHistory:\n{}\nLANTOR_EVENT {{\"type\":\"git_viewed_reply\",\"session_id\":\"{}\",\"discussion_id\":\"{}\",\"revision\":{},\"request_id\":\"{}\",\"body\":\"<your complete Markdown reply>\"}}\n",d.id,d.revision,d.source["file"],d.source["line"],d.source["codeVersion"],serde_json::to_string(&d.posts).map_err(to_string)?,s.id,d.id,d.revision,Uuid::new_v4()));
     }
     let message:Uuid=sqlx::query_scalar("insert into messages(channel_id,thread_root_id,sender_name,sender_role,body,is_task) values (?,?,'Lantor','system',?,false) returning id").bind(s.channel_id).bind(s.thread_root_id).bind(&body).fetch_one(&mut *tx).await.map_err(to_string)?;
-    let inbox:Uuid=sqlx::query_scalar("insert into agent_inbox_items(agent_id,channel_id,thread_root_id,source_message_id,task_id,kind,priority,state,title,body_preview) values (?,?,?,?,?,'task_assigned',90,'unread','Reply to code review comments',?) returning id").bind(s.agent_id).bind(s.channel_id).bind(s.thread_root_id).bind(message).bind(s.task_id).bind(body).fetch_one(&mut *tx).await.map_err(to_string)?;
+    let payload = review_inbox_payload(&mut tx, s.task_id).await?;
+    let inbox: Uuid = sqlx::query_scalar(
+        "insert into agent_inbox_items(
+             agent_id,channel_id,thread_root_id,source_message_id,task_id,kind,
+             priority,state,title,body_preview,payload
+         ) values (?,?,?,?,?,'task_assigned',90,'unread',?,?,?) returning id",
+    )
+    .bind(s.agent_id)
+    .bind(s.channel_id)
+    .bind(s.thread_root_id)
+    .bind(message)
+    .bind(s.task_id)
+    .bind("Reply to code review comments")
+    .bind(body)
+    .bind(payload)
+    .fetch_one(&mut *tx)
+    .await
+    .map_err(to_string)?;
     for mut d in pending {
         sqlx::query("insert into gv_deliveries(discussion_id,revision,inbox_id) values (?,?,?)")
             .bind(d.id)

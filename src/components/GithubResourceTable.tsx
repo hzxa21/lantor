@@ -444,6 +444,7 @@ type GithubPullTableRowProps = {
   highlightTerms?: readonly string[];
   canReview: boolean;
   reviewBatchControl?: React.ReactNode;
+  onInteractiveReview?: () => void;
   rereviewing: boolean;
   rereviewBusy: boolean;
   onOpen: (pullRequest: GithubPullRequest, notification?: GithubInboxItem | null) => void;
@@ -462,6 +463,7 @@ export function GithubPullTableRow({
   highlightTerms,
   canReview,
   reviewBatchControl,
+  onInteractiveReview,
   rereviewing,
   rereviewBusy,
   onOpen,
@@ -564,6 +566,10 @@ export function GithubPullTableRow({
           primaryActionTitle={!canReview ? "Add an agent to review this pull request" : undefined}
           onPrimaryAction={() => onReview(pullRequest)}
         />
+        {onInteractiveReview && (
+          <button type="button" className="github-primary-action github-thread-action"
+            onClick={onInteractiveReview}>Interactive review</button>
+        )}
         </>
       }
       diffCell={

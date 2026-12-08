@@ -1,3 +1,4 @@
+import type { TaskCodeReviewContext } from "./components/TaskCodeReview";
 import type { ReviewInput, ReviewSource, CodeReview } from "./components/CodeReviewPanel";
 import type {
   GithubStackPull, GithubStackReview, GithubStackSummary,
@@ -322,6 +323,8 @@ export type ApiContract = {
   gv_bridge: { args: {bindingId:string;reportId:string;action:string;discussionId?:string;requestId?:string;revision?:number;body?:string;value?:boolean}; result: unknown };
   preview_code_review: { args: ReviewInput; result: ReviewSource };
   create_code_review: { args: {requestId:string;channelId:string;agentId:string;input:ReviewInput;confirmed:ReviewSource;previousId:string|null}; result: CodeReview };
+  load_task_code_review: { args: { channelId: string; taskId: string }; result: TaskCodeReviewContext | null };
+  attach_code_review: { args: { channelId: string; taskId: string; agentId: string; confirmed: ReviewSource }; result: CodeReview };
   list_code_reviews: { args: {channelId:string}; result: CodeReview[] };
   retry_code_review: { args: {id:string}; result: CodeReview };
   create_github_stack: { args: { channelId: string; agentId: string; requestId: string; pulls: GithubStackPull[] }; result: GithubStackReview };
@@ -547,6 +550,8 @@ const API_COMMAND_NAMES = {
   gv_bridge: true,
   preview_code_review: true,
   create_code_review: true,
+  load_task_code_review: true,
+  attach_code_review: true,
   list_code_reviews: true,
   retry_code_review: true,
   create_github_stack: true,

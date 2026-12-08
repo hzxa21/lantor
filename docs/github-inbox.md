@@ -121,6 +121,9 @@ in a bound repository, shows **Review with agent** (hidden once a PR is known
 merged or closed): it starts the same review task as the channel's GitHub tab,
 in that channel.
 
+Linked PR cards and their task threads offer [Interactive review](git-viewed.md#attach-to-an-existing-github-review)
+to prepare a git-viewed report in the existing task.
+
 ## Channels
 
 In a channel's **Pull requests** list, tick **Review** and choose an agent on

@@ -244,6 +244,11 @@ fn api_router(state: Arc<WebState>) -> Router {
         .route("/api/health", get(api_health))
         .route("/api/preview_code_review", post(api_preview_code_review))
         .route("/api/create_code_review", post(api_create_code_review))
+        .route(
+            "/api/load_task_code_review",
+            post(api_load_task_code_review),
+        )
+        .route("/api/attach_code_review", post(api_attach_code_review))
         .route("/api/list_code_reviews", post(api_list_code_reviews))
         .route("/api/retry_code_review", post(api_retry_code_review))
         .route("/api/gv_bridge", post(api_gv_bridge))
@@ -1963,6 +1968,24 @@ async fn api_create_code_review(
     Json(request): Json<crate::review_bridge::CreateRequest>,
 ) -> Result<impl IntoResponse, Response> {
     crate::review_bridge::create(&state.pool, request)
+        .await
+        .map(Json)
+        .map_err(review_error)
+}
+async fn api_load_task_code_review(
+    State(state): State<Arc<WebState>>,
+    Json(request): Json<crate::review_bridge::ReviewTaskRequest>,
+) -> Result<impl IntoResponse, Response> {
+    crate::review_bridge::load_task_review(&state.pool, request)
+        .await
+        .map(Json)
+        .map_err(review_error)
+}
+async fn api_attach_code_review(
+    State(state): State<Arc<WebState>>,
+    Json(request): Json<crate::review_bridge::AttachReviewRequest>,
+) -> Result<impl IntoResponse, Response> {
+    crate::review_bridge::attach_review(&state.pool, request)
         .await
         .map(Json)
         .map_err(review_error)
