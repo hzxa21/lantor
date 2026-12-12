@@ -3643,8 +3643,7 @@ done
             .unwrap();
         sqlx::query("insert into agent_runs (agent_id,command,working_directory,status,cost_micros,stopped_at) values ($1,'test','','exited',2,strftime('%Y-%m-%dT%H:%M:%f+00:00','now'))")
             .bind(agent).execute(&pool).await.unwrap();
-        let codex = super::WarmCodexRegistry::default();
-        let claude = super::WarmClaudeRegistry::default();
+        let registries = super::WarmRegistries::default();
         for (status, owner) in [
             ("running", agent),
             ("cancelling", agent),
@@ -3653,7 +3652,7 @@ done
         ] {
             let work: Uuid = sqlx::query_scalar("insert into agent_work_items (agent_id,title,context,status) values ($1,'stale','',$2) returning id")
                 .bind(owner).bind(status).fetch_one(&pool).await.unwrap();
-            super::supervisor_start_agent(&pool, &codex, &claude, agent, Some(work))
+            super::supervisor_start_agent(&pool, &registries, agent, Some(work))
                 .await
                 .unwrap();
             let after: String =
@@ -3664,7 +3663,7 @@ done
                     .unwrap();
             assert_eq!(after, status);
         }
-        super::supervisor_start_agent(&pool, &codex, &claude, agent, Some(Uuid::new_v4()))
+        super::supervisor_start_agent(&pool, &registries, agent, Some(Uuid::new_v4()))
             .await
             .unwrap();
         let count: i64 = sqlx::query_scalar("select count(*) from agent_runs")

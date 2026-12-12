@@ -1,5 +1,6 @@
 import { TaskCodeReviewDialog } from "./TaskCodeReview";
 import {
+  Bot,
   Bell,
   CircleDot,
   ExternalLink,
@@ -1528,7 +1529,7 @@ export function GithubPanel({
                         onInteractiveReview={linked.linked_task_id
                           ? () => setInteractiveReviewTaskId(linked.linked_task_id)
                           : undefined}
-                        reviewBatchControl={batch.available(pullRequest.number) && (
+                        reviewBatchControl={batch.available(pullRequest.number) ? (
                           <div className="github-review-assignment">
                             <label className="github-review-select">
                               <input type="checkbox" checked={batch.pending.includes(pullRequest.number)}
@@ -1544,11 +1545,17 @@ export function GithubPanel({
                               onChange={id => batch.assign(pullRequest.number, id)} />
                             {reviewState?.error && <span role="alert" className="github-review-error">{reviewState.error}</span>}
                           </div>
-                        )}
+                        ) : result ? (
+                          <span className="github-batch-note">
+                            {result.created ? "Review started" : "Review task already exists"}
+                          </span>
+                        ) : undefined}
                         notification={notificationFor("PullRequest", pullRequest.number)}
                         selected={selectedRowKey === `pull:${pullRequest.number}`}
                         highlightTerms={pullHighlightTerms}
-                        canReview={agents.length > 0}
+                        reviewDisabledReason={agents.length === 0
+                          ? "Add an agent to review this pull request"
+                          : batch.busy ? "A batch of reviews is starting" : undefined}
                         rereviewing={rereviewingPullNumber === pullRequest.number}
                         rereviewBusy={rereviewingPullNumber !== null}
                         onOpen={(pr, notification) => {

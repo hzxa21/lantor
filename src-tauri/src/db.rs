@@ -1431,10 +1431,10 @@ pub(crate) async fn migrate(pool: &SqlitePool) -> Result<(), sqlx::Error> {
     fold_legacy_owner_inbox_dismissals(pool).await?;
     migrate_legacy_antigravity_models(pool).await?;
     messages_fts::migrate(pool).await?;
-    create_foreign_key_indexes(pool).await?;
-    create_performance_indexes(pool).await?;
     crate::stack_review::migrate(pool).await?;
     crate::review_bridge::migrate(pool).await?;
+    create_foreign_key_indexes(pool).await?;
+    create_performance_indexes(pool).await?;
 
     Ok(())
 }
@@ -1539,6 +1539,14 @@ const FOREIGN_KEY_INDEXES: &[(&str, &str)] = &[
     ("decisions", "task_id"),
     ("decisions", "thread_root_id"),
     ("github_resource_threads", "task_id"),
+    ("github_stack_reviews", "channel_id"),
+    ("github_stack_reviews", "task_id"),
+    ("gv_entries", "active_id"),
+    ("gv_entries", "pending_id"),
+    ("gv_sessions", "agent_id"),
+    ("gv_sessions", "task_id"),
+    ("gv_updates", "entry_id"),
+    ("gv_updates", "parent_id"),
     ("messages", "sender_agent_id"),
     ("messages", "thread_root_id"),
     ("provider_auth_state", "decision_id"),

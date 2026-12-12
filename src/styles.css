@@ -16960,13 +16960,17 @@ body.resizing-column * {
   display: inline-flex;
   align-items: center;
   gap: 4px;
+  min-width: 0;
   padding: 0 7px;
   border: 1px solid var(--border-subtle);
   border-radius: 999px;
   font-size: var(--type-size-caption);
   font-weight: var(--type-weight-semibold);
   line-height: 18px;
-  white-space: nowrap;
+}
+
+.github-inbox-review-badge > svg {
+  flex-shrink: 0;
 }
 
 .github-inbox-review-badge.approved {
@@ -20582,6 +20586,7 @@ body.resizing-column * {
 }
 
 .needs-you-sort select {
+  min-height: 36px;
   padding: 6px 10px;
   border: 1px solid var(--border-subtle);
   border-radius: 10px;
@@ -20647,4 +20652,9 @@ body.resizing-column * {
   }
   .quick-replies { grid-area: quick; min-width: 0; padding-bottom: 0; }
   .quick-replies button { min-height: 36px; }
+}
+
+@media (max-width: 760px) {
+  .needs-you-sort select { min-height: 44px; }
+  .github-pull-card .github-inbox-cell-lantor { flex-wrap: wrap; }
 }

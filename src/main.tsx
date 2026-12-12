@@ -2924,11 +2924,6 @@ function App() {
   }, [data?.dismissed_inbox_items]);
 
   useEffect(() => {
-    const next = data?.read_inbox_items ?? {};
-    setReadActivityFeedItems((current) => reconcileShallowRecord(current, next));
-  }, [data?.read_inbox_items]);
-
-  useEffect(() => {
     const next = buildThreadUnreadCounts(data?.thread_activities ?? []);
     setThreadUnreadCounts((current) => reconcileShallowRecord(current, next));
   }, [data?.thread_activities]);

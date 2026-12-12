@@ -133,6 +133,7 @@ await new Promise(done => api.listen(0, "127.0.0.1", done));
 let browser;
 try {
   for (const [name, engine, width] of [["chromium", chromium, 1440], ["chromium-mobile", chromium, 390], ["webkit", webkit, 390]]) {
+    if (process.env.ACTIVITY_BROWSER && !name.startsWith(process.env.ACTIVITY_BROWSER)) continue;
     if (process.env.LANTOR_BROWSER_ENGINES && !process.env.LANTOR_BROWSER_ENGINES.split(",").includes(name)) continue;
     state = structuredClone(initialState); messages = structuredClone(initialMessages); requests.length = 0;
     browser = await engine.launch();
@@ -193,7 +194,6 @@ try {
     if (width >= 1101) {
       // An expanded thread hides the conversation, whose read watermark was the
       // only receipt for replies arriving in the open thread.
-      await page.getByRole("button", { name: "Full width", exact: true }).click();
       await page.locator(".app.thread-expanded").waitFor();
       // Unfollowed, the thread leaves Activity once read, so a channel entry
       // for the same replies would show up in its place.
@@ -202,7 +202,8 @@ try {
       publish({ type: "message_upsert", message: unfollowed });
       const badge = trigger.locator(".unread-badge");
       const badgeValue = async () => await badge.count() ? Number(await badge.textContent()) : 0;
-      await page.waitForTimeout(300);
+      await until(() => feedItems().filter(item => item.unread).length === 1,
+        "initial thread receipt leaves only the unread DM");
       const before = feedItems().filter(item => item.unread).length;
       assert.equal(before, 1, "only the unread DM remains after reading the thread");
       for (const end = Date.now() + 7_000; await badgeValue() !== before && Date.now() < end;) await page.waitForTimeout(50);

@@ -39,6 +39,14 @@ const initialItems = () => [
 const teamMention = notification("100", "team_mention", true, { title: "Team review" });
 
 let state;
+let longQueue = false;
+let batchPulls = null;
+let stackRecords = [];
+let codeReviews = [];
+let taskAttachment = null;
+let stackPreviewFail = false;
+let reviewGate = null;
+let failReviewOnce = false;
 let requests = [];
 let cursor = 0;
 let releaseRefresh = null;
@@ -66,7 +74,9 @@ const overview = () => ({ account: { login: "octo", host: "github.com" },
   binding: { channel_id: channelId, repository_id: "R_1", name_with_owner: "org/repo", url: "https://github.com/org/repo", local_path: "",
     account_login: "octo", review_login: "octo", review_queue_synced_at: new Date().toISOString(),
     issue_queue_synced_at: new Date().toISOString(), created_at: createdAt, updated_at: createdAt },
-  review_requests: [pullRequest(105, "Assigned pull request"), pullRequest(107, "A quiet pull request")],
+  review_requests: batchPulls ?? (longQueue
+    ? Array.from({ length: 73 }, (_, i) => pullRequest(200 + i, `Queue pull request ${i + 1}`))
+    : [pullRequest(105, "Assigned pull request"), pullRequest(107, "A quiet pull request")]),
   issues: [issue(106, "Spill files leak")] });
 
 /** `linked`: the channel is bound to org/repo and counts the inbox's unread threads. */
@@ -105,6 +115,10 @@ function resetState({ linked = false, holdRefresh = false, inlineDetails = false
       bound_repositories: linked ? ["org/repo"] : [],
       ...(seededDetails.length ? { details: seededDetails } : {}) } };
   requests = [];
+  stackRecords = [];
+  codeReviews = [];
+  taskAttachment = null;
+  stackPreviewFail = false;
   releaseRefresh = holdRefresh ? null : "released";
 }
 
@@ -202,6 +216,39 @@ const api = createServer(async (req, res) => {
   let result = { ok: true };
   const item = () => state.github_inbox.items.find(entry => entry.thread_id === args.threadId);
   switch (url.pathname) {
+    case "/api/load_task_code_review":
+      result = taskAttachment && args.taskId === taskAttachment.taskId ? taskAttachment : null;
+      break;
+    case "/api/attach_code_review": {
+      assert.equal(args.taskId, taskAttachment.taskId);
+      assert.equal(args.agentId, taskAttachment.agentId);
+      const entryId = id(971);
+      taskAttachment.review = {
+        id: entryId, entryId, status: "ready", threadRootId: root.id,
+        links: { local: `http://localhost:8787/reviews/${entryId}/`, public: `https://reviews.example.test/reviews/${entryId}/` },
+      };
+      result = taskAttachment.review;
+      break;
+    }
+    case "/api/list_code_reviews": result = codeReviews; break;
+    case "/api/preview_code_review": result = {kind:args.kind,repository:args.repository,base:"a".repeat(40),head:"b".repeat(40),label:args.kind==="local"?`${args.baseRef} → ${args.headRef}`:args.repository}; break;
+    case "/api/create_code_review": result={id:args.requestId,logicalId:args.previousId??args.requestId,channelId,agentId:args.agentId,threadRootId:root.id,source:args.confirmed,status:"preparing",error:null,serverUrl:null,paused:false};codeReviews.push(result);break;
+    case "/api/retry_code_review": result=codeReviews.find(s=>s.id===args.id);result.status="preparing";result.error=null;break;
+    case "/api/list_github_stacks": result = stackRecords.map(({id,status,pulls,revision})=>({id,status,pulls,revision})); break;
+    case "/api/load_github_stack": result = stackRecords.find(s=>s.id === args.id); break;
+    case "/api/preview_github_stack":
+      if (stackPreviewFail) { stackPreviewFail = false; res.writeHead(400, { "content-type": "application/json" }).end(JSON.stringify({ message: "PR 102 must target PR 101's branch. Reorder the stack." })); return; }
+      result = args.pullNumbers.map((number, i) => ({ number, title: `Stack layer ${i+1}`, url: `https://github.com/org/repo/pull/${number}`, state: "OPEN", baseRefOid: String(i).padStart(40,"0"), headRefOid: String(i+1).padStart(40,"0"), baseRefName: i ? `layer${i}` : "main", headRefName: `layer${i+1}` })); break;
+    case "/api/create_github_stack":
+      result = { id: args.requestId, channel_id: channelId, repository: "org/repo", agent_id: args.agentId, thread_root_id: root.id, task_id: id(999), pulls: args.pulls,
+        stages: ["Read the whole stack", ...args.pulls.map(p => `Review org/repo#${p.number}`), "Synthesize the stack review"].map((title,i) => ({ title, token:id(1200+i), inbox_id: i===0 ? id(1400) : null, report:null })),
+        current:0, status:"running", error:null, revision:1 };
+      stackRecords = [result]; break;
+    case "/api/github_stack_action": {
+      const record = stackRecords.find(s => s.id === args.id);
+      record.status = { pause:"paused",resume:"running",retry:"running",cancel:"cancelled" }[args.action]; record.revision++;
+      result = record; break;
+    }
     case "/api/bootstrap": withChannelCounts(); result = { ...state, ui_event_cursor: cursor }; break;
     case "/api/load_channel_previews": case "/api/load_activity_messages": case "/api/search_messages": result = []; break;
     case "/api/load_channel_messages": result = { messages: [root], next_before_seq: null, has_more: false, thread_activities: state.thread_activities }; break;
@@ -227,7 +274,13 @@ const api = createServer(async (req, res) => {
       result = inboxResponse();
       break;
     case "/api/create_github_review_task":
-      result = { thread_root_id: root.id, task_id: id(900), task_number: 7, head_sha: `sha${args.pullNumber}`, created: true };
+      if (reviewGate) await reviewGate;
+      if (failReviewOnce && args.pullNumber === 107) {
+        failReviewOnce = false;
+        res.writeHead(503, { "content-type": "application/json" }).end(JSON.stringify({ ok: false, message: "Temporary review failure" }));
+        return;
+      }
+      result = { thread_root_id: root.id, task_id: id(900), task_number: 7, head_sha: `sha${args.pullNumber}`, created: !(batchPulls && args.pullNumber === 108) };
       break;
     case "/api/rereview_github_pull_request": {
       const target = state.github_inbox.items.find(entry => entry.repository === "org/repo" && entry.number === args.pullNumber);
@@ -288,7 +341,9 @@ const api = createServer(async (req, res) => {
         if (releaseRefresh === "released") done();
         else releaseRefresh = done;
       });
-      if (!state.github_inbox.items.some(entry => entry.thread_id === teamMention.thread_id)) state.github_inbox.items.push(teamMention);
+      if (!state.github_inbox.items.some(entry => entry.thread_id === teamMention.thread_id)) {
+        state.github_inbox.items.push({ ...teamMention, updated_at: minutesAgo(0) });
+      }
       // As the backend lists them: newest first.
       state.github_inbox.items.sort((left, right) => right.updated_at.localeCompare(left.updated_at));
       state.github_inbox.synced_at = new Date().toISOString();
@@ -976,19 +1031,349 @@ async function runRepositoryPreferences(engine, name, contextOptions) {
   }
 }
 
+async function runLongQueue(engine, name, contextOptions) {
+  resetState({ linked: true });
+  longQueue = true;
+  const browser = await engine.launch();
+  try {
+    const page = await (await browser.newContext({ serviceWorkers: "block", ...contextOptions })).newPage();
+    page.setDefaultTimeout(8000);
+    const errors = []; page.on("pageerror", error => errors.push(error.message));
+    await page.goto(origin);
+    const inbox = await openInbox(page, Boolean(contextOptions.isMobile));
+    await inbox.locator('.github-inbox-row[data-thread-id="106"]').getByRole("button", { name: "repo", exact: true }).click();
+    // Select the long queue without depending on the layout under test.
+    await page.getByRole("tab", { name: /^Pull requests/ }).evaluate(button => button.click());
+    const cards = page.locator(".github-pull-card");
+    await cards.nth(72).waitFor({ state: "attached" });
+    const panel = page.locator(".github-panel");
+    const layout = await panel.evaluate(node => {
+      const tabs = node.querySelector(".github-resource-tabs");
+      const box = tabs.getBoundingClientRect();
+      return { height: box.height, scrollable: node.scrollHeight > node.clientHeight,
+        contained: [...tabs.querySelectorAll("button")].every(button => {
+          const b = button.getBoundingClientRect();
+          return b.top >= box.top && b.bottom <= box.bottom;
+        }), noHorizontalOverflow: node.scrollWidth <= node.clientWidth + 1 };
+    });
+    assert.ok(layout.height >= 42 && layout.contained, `${name}: clipped tabs: ${JSON.stringify(layout)}`);
+    assert.ok(layout.scrollable && layout.noHorizontalOverflow, `${name}: queue scrolls within the panel`);
+    await cards.last().scrollIntoViewIfNeeded();
+    assert.ok(await panel.evaluate(node => node.scrollTop > 0), `${name}: last PR is reachable`);
+    await panel.evaluate(node => { node.scrollTop = 0; });
+    await page.getByRole("tab", { name: /^Issues/ }).click();
+    await page.getByRole("tab", { name: /^Issues/, selected: true }).waitFor();
+    await page.getByRole("tab", { name: /^Pull requests/ }).click();
+    await cards.nth(72).waitFor({ state: "attached" });
+    assert.deepEqual(errors, []);
+    console.log(`ok - ${name}: 73 PRs, full-height clickable tabs and panel scrolling`);
+  } finally {
+    longQueue = false;
+    await browser.close();
+  }
+}
+
+async function runBatchReview(engine, name, contextOptions) {
+  resetState({ linked: true });
+  const secondAgent = { ...agent, id: id(801), handle: "Careful", display_name: "Careful" };
+  state.agents.push(secondAgent);
+  state.channel_members.push({ channel_id: channelId, agent_id: secondAgent.id });
+  batchPulls = [pullRequest(105, "First batch PR"), pullRequest(107, "Second batch PR"),
+    pullRequest(108, "Third batch PR"), pullRequest(109, "Already linked PR", {
+      linked_thread_root_id: root.id, linked_task_id: id(909), linked_task_number: 9,
+    })];
+  const browser = await engine.launch();
+  let release;
+  try {
+    const context = await browser.newContext({ serviceWorkers: "block", ...contextOptions });
+    const page = await context.newPage(); page.setDefaultTimeout(8000);
+    const errors = []; page.on("pageerror", error => errors.push(error.message));
+    await page.goto(origin);
+    const inbox = await openInbox(page, Boolean(contextOptions.isMobile));
+    await inbox.locator('.github-inbox-row[data-thread-id="106"]').getByRole("button", { name: "repo", exact: true }).click();
+    await page.getByRole("tab", { name: /^Pull requests/ }).click();
+    const card = number => page.locator(`.github-pull-card[data-number="${number}"]`);
+    await card(109).getByRole("button", { name: /^Open thread/ }).waitFor();
+    assert.equal(await card(109).getByRole("checkbox").count(), 0);
+    const search = page.getByLabel("Search GitHub pull requests");
+    await search.fill("First batch");
+    await page.getByRole("button", { name: "Select visible", exact: true }).click();
+    await search.fill("Second batch");
+    await page.getByText("1 selected (including hidden PRs)", { exact: true }).waitFor();
+    await card(107).getByRole("checkbox").check();
+    await search.fill("");
+    await card(108).getByRole("checkbox").check();
+    await card(107).getByRole("button", { name: "Assign review agent for PR #107", exact: true }).click();
+    await card(107).getByRole("option", { name: /Careful/ }).click();
+    await page.getByRole("button", { name: "Start reviews (3)", exact: true }).waitFor();
+    assert.equal(await page.getByRole("dialog").count(), 0, "no review modal");
+    assert.ok(await page.locator('.github-panel').evaluate(node => node.scrollWidth <= node.clientWidth + 1));
+    if (process.env.BATCH_SCREENSHOTS) {
+      await page.screenshot({ path: `${process.env.BATCH_SCREENSHOTS}-${contextOptions.isMobile ? "mobile" : "desktop"}.png` });
+    }
+    reviewGate = new Promise(resolve => { release = resolve; });
+    failReviewOnce = true;
+    await Promise.all([
+      page.waitForRequest("**/api/create_github_review_task"),
+      page.getByRole("button", { name: "Start reviews (3)", exact: true }).evaluate(button => { button.click(); button.click(); }),
+    ]);
+    assert.equal(await card(107).getByRole("checkbox").isDisabled(), true);
+    assert.equal(await card(107).getByRole("button", { name: "Assign review agent for PR #107", exact: true }).isDisabled(), true);
+    release(); reviewGate = null;
+    await card(108).getByText("Review task already exists", { exact: true }).waitFor();
+    await card(105).getByText("Review started", { exact: true }).waitFor();
+    await card(107).getByRole("alert").getByText(/Temporary review failure/).waitFor();
+    await page.getByRole("button", { name: "Start reviews (1)", exact: true }).waitFor();
+    assert.deepEqual(calls("/api/create_github_review_task"), [
+      { channelId, pullNumber: 105, agentId: agent.id },
+      { channelId, pullNumber: 107, agentId: secondAgent.id },
+      { channelId, pullNumber: 108, agentId: agent.id },
+    ], "per-PR assignment, failure isolation, and no double-submit");
+    await page.getByRole("tab", { name: /^Pull requests/, selected: true }).waitFor();
+    assert.equal(await page.locator('.thread').count(), 0, "batch does not open a thread");
+    await page.getByRole("button", { name: "Start reviews (1)", exact: true }).click();
+    await card(107).getByText("Review started", { exact: true }).waitFor();
+    assert.equal(calls("/api/create_github_review_task").length, 4, "retry only the failed PR");
+    assert.deepEqual(calls("/api/create_github_review_task")[3], { channelId, pullNumber: 107, agentId: secondAgent.id });
+    assert.equal(await page.getByRole("button", { name: "Start reviews (0)", exact: true }).isDisabled(), true);
+    await card(105).getByRole("button", { name: /^Open thread/ }).click();
+    await page.locator(`.thread [data-message-id="${reply.id}"]`).waitFor();
+    // With no channel agents, no task can be submitted.
+    state.agents = []; state.channel_members = [];
+    await page.reload();
+    await page.locator(".tabs button", { hasText: "GitHub" }).click();
+    await card(105).getByRole("checkbox").waitFor();
+    assert.equal(await card(105).getByRole("checkbox").isDisabled(), true);
+    assert.equal(await page.getByRole("button", { name: "Select visible", exact: true }).isDisabled(), true);
+    assert.equal(await page.getByRole("button", { name: "Start reviews (0)", exact: true }).isDisabled(), true);
+    assert.deepEqual(errors, []);
+    console.log(`ok - ${name}: multi-select, individual assignment, partial failure/retry, duplicate guard, no navigation`);
+  } finally {
+    release?.(); reviewGate = null; failReviewOnce = false; batchPulls = null;
+    await browser.close();
+  }
+}
+
+async function runBatchLeave(engine, name) {
+  resetState({ linked: true });
+  const browser = await engine.launch();
+  let release;
+  try {
+    const page = await (await browser.newContext({ serviceWorkers: "block", viewport: { width: 1280, height: 820 } })).newPage();
+    page.setDefaultTimeout(8000);
+    await page.goto(origin);
+    const inbox = await openInbox(page, false);
+    await inbox.locator('.github-inbox-row[data-thread-id="106"]').getByRole("button", { name: "repo", exact: true }).click();
+    await page.getByRole("tab", { name: /^Pull requests/ }).click();
+    await page.getByRole("button", { name: "Select visible", exact: true }).click();
+    reviewGate = new Promise(resolve => { release = resolve; });
+    await Promise.all([
+      page.waitForRequest("**/api/create_github_review_task"),
+      page.getByRole("button", { name: "Start reviews (2)", exact: true }).click(),
+    ]);
+    await page.locator(".tabs button", { hasText: "Chat" }).click();
+    await page.locator(".github-panel").waitFor({ state: "detached" });
+    const response = page.waitForResponse("**/api/create_github_review_task");
+    release(); reviewGate = null;
+    await response;
+    // Observe the absence of a second submission after the first settles.
+    await page.waitForTimeout(200);
+    assert.equal(calls("/api/create_github_review_task").length, 1, "leaving stops unsent reviews");
+    await page.locator(".tabs button", { hasText: "GitHub" }).click();
+    await page.getByRole("button", { name: "Start reviews (0)", exact: true }).waitFor();
+    assert.equal(await page.getByRole("checkbox", { name: "Select PR #107 for review" }).isChecked(), false);
+    console.log(`ok - ${name}: leaving stops unsent reviews and clears selection`);
+  } finally {
+    release?.(); reviewGate = null;
+    await browser.close();
+  }
+}
+
+// The last filtered PR must scroll above the fixed phone navigation.
+async function runMobileBottomAction(engine, name, viewport) {
+  resetState({ linked: true });
+  batchPulls = [pullRequest(109, "Filtered linked pull request", {
+    linked_thread_root_id: root.id, linked_task_id: id(909), linked_task_number: 9,
+  })];
+  const browser = await engine.launch();
+  try {
+    const page = await (await browser.newContext({ ...devices["Pixel 7"], viewport, serviceWorkers: "block" })).newPage();
+    page.setDefaultTimeout(8000);
+    await page.goto(origin);
+    const inbox = await openInbox(page, true);
+    await inbox.locator('.github-inbox-row[data-thread-id="106"]').getByRole("button", { name: "repo", exact: true }).click();
+    await page.getByRole("tab", { name: /^Pull requests/ }).click();
+    await page.getByLabel("Search GitHub pull requests").fill("109");
+    const button = page.locator('.github-pull-card').getByRole("button", { name: /^Open thread/ });
+    await button.waitFor();
+    await page.locator('.github-panel').evaluate(node => { node.scrollTop = node.scrollHeight; });
+    const position = await button.evaluate(node => {
+      const box = node.getBoundingClientRect();
+      const nav = document.querySelector('.mobile-bottom-nav').getBoundingClientRect();
+      return { bottom: box.bottom, navTop: nav.top,
+        reachable: node.contains(document.elementFromPoint(box.x + box.width / 2, box.y + box.height / 2)) };
+    });
+    assert.ok(position.bottom <= position.navTop && position.reachable, `${name}: action obscured at scroll end: ${JSON.stringify(position)}`);
+    await button.tap();
+    await page.locator(`.thread [data-message-id="${reply.id}"]`).waitFor();
+    console.log(`ok - ${name}: filtered final PR action clears mobile navigation and responds to touch`);
+  } finally {
+    batchPulls = null;
+    await browser.close();
+  }
+}
+
+async function runStackReview(engine, name, contextOptions) {
+  resetState({ linked: true });
+  const browser = await engine.launch();
+  try {
+    const page = await (await browser.newContext({ serviceWorkers:"block", ...contextOptions, deviceScaleFactor:1 })).newPage();
+    page.setDefaultTimeout(10000);
+    if (contextOptions.isMobile) await page.addInitScript(() => Object.defineProperty(crypto, "randomUUID", { value: undefined }));
+    const errors=[];page.on("pageerror",e=>errors.push(e.message));
+    async function openStack() {
+      const inbox = await openInbox(page, Boolean(contextOptions.isMobile));
+      await inbox.locator('.github-inbox-row[data-thread-id="106"]').getByRole("button",{name:"repo",exact:true}).click();
+      await page.getByRole("tab",{name:/^Pull requests/}).click();
+      await page.getByRole("button",{name:"Review stack",exact:true}).click();
+    }
+    await page.goto(origin); await openStack();
+    const panel=page.getByRole("region",{name:"Stack review",exact:true});
+    await panel.getByLabel("Stack PR numbers").fill("101, 102");
+    assert.equal(await panel.getByRole("button",{name:"Start stack review",exact:true}).isEnabled(),false);
+    stackPreviewFail=true;
+    await panel.getByRole("button",{name:"Preview stack",exact:true}).click();
+    await panel.getByRole("alert").filter({hasText:"must target"}).waitFor();
+    await panel.getByRole("button",{name:"Preview stack",exact:true}).click();
+    if (process.env.STACK_SCREENSHOT_DIR) { await page.locator(".github-panel").evaluate(n => { n.scrollTop += n.querySelector(".github-stack-panel").getBoundingClientRect().top - n.getBoundingClientRect().top; }); await page.screenshot({path: `${process.env.STACK_SCREENSHOT_DIR}/${name.replaceAll(" ","-")}-setup.png`}); }
+    await panel.getByRole("checkbox").check();
+    const start=panel.getByRole("button",{name:"Start stack review",exact:true});
+    await start.evaluate(button=>{button.click();button.click();});
+    await panel.getByRole("status").filter({hasText:"running"}).waitFor();
+    assert.equal(requests.filter(r=>r.path==="/api/create_github_stack").length,1);
+    assert.equal(await page.locator('.thread').count(),0,"starting stays on the stack page");
+    const record=stackRecords[0];
+    assert.match(record.id,/^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/);
+    record.stages[0].report="## Shared context\nAll layers preserve the same invariant.";record.current=1;record.revision++;
+    await panel.getByText("All layers preserve the same invariant.",{exact:true}).waitFor();
+    if (process.env.STACK_SCREENSHOT_DIR) { await page.locator(".github-panel").evaluate(n => { n.scrollTop += n.querySelector(".github-stack-panel").getBoundingClientRect().top - n.getBoundingClientRect().top; }); await page.screenshot({path: `${process.env.STACK_SCREENSHOT_DIR}/${name.replaceAll(" ","-")}-running.png`}); }
+    await panel.getByRole("button",{name:"Pause after current stage"}).click();
+    await panel.getByRole("status").filter({hasText:"paused"}).waitFor();
+    await page.reload(); await openStack();
+    await panel.getByLabel("Saved stacks").selectOption(record.id);
+    await panel.getByRole("status").filter({hasText:"paused"}).waitFor();
+    await panel.getByRole("button",{name:"Resume stack",exact:true}).click();
+    await panel.getByRole("status").filter({hasText:"running"}).waitFor();
+    record.status="failed";record.error="Stage interrupted. Retry required.";record.revision++;
+    await panel.getByRole("button",{name:"Retry stage",exact:true}).click();
+    await panel.getByRole("status").filter({hasText:"running"}).waitFor();
+    assert.equal(record.stages[0].report.includes("Shared context"),true);
+    record.status="changed";record.error="A PR head changed. Cancel and create a new stack.";record.revision++;
+    await panel.getByRole("status").filter({hasText:"changed"}).waitFor();
+    assert.equal(await panel.getByRole("button",{name:"Retry stage",exact:true}).count(),0);
+    const layout=await panel.evaluate(node=>({width:node.scrollWidth,client:node.clientWidth}));
+    assert.ok(layout.width<=layout.client+1,`${name}: no horizontal overflow ${JSON.stringify(layout)}`);
+    await panel.getByRole("button",{name:"Cancel remaining stages"}).click();
+    await panel.getByRole("status").filter({hasText:"cancelled"}).waitFor();
+    assert.deepEqual(errors,[]);
+    console.log(`ok - ${name}: stack preview, confirmed start, saved reports, pause/reload/resume, retry and changed version`);
+  } finally { await browser.close(); }
+}
+
+async function runCodeReview(engine,name,options){
+ resetState({linked:true});const browser=await engine.launch();
+ try{const page=await (await browser.newContext({serviceWorkers:"block",...options})).newPage();page.setDefaultTimeout(10000);const errors=[];page.on("pageerror",e=>errors.push(e.message));
+ await page.addInitScript(()=>Object.defineProperty(crypto,"randomUUID",{value:undefined}));
+ async function open(){const inbox=await openInbox(page,Boolean(options.isMobile));await inbox.locator('.github-inbox-row[data-thread-id="106"]').getByRole("button",{name:"repo",exact:true}).click();await page.getByRole("button",{name:"Code review",exact:true}).click();}
+ await page.goto(origin);await open();const panel=page.getByRole("dialog",{name:"Code reviews",exact:true});
+ await panel.getByLabel("Repository on Lantor host").fill("/workspace/example");await panel.getByLabel("Head branch").fill("feature/retry");await panel.getByRole("button",{name:"Preview comparison",exact:true}).click();await panel.getByText("main → feature/retry",{exact:true}).waitFor();
+ assert.equal(await panel.getByRole("button",{name:"Prepare review",exact:true}).isEnabled(),false);await panel.getByRole("checkbox").check();await panel.getByRole("button",{name:"Prepare review",exact:true}).evaluate(b=>{b.click();b.click();});await panel.getByText("preparing",{exact:true}).waitFor();assert.equal(codeReviews.length,1);
+ codeReviews[0].links={local:`http://localhost:8787/reviews/${codeReviews[0].id}/`,public:`https://reviews.example.test/reviews/${codeReviews[0].id}/`};codeReviews[0].status="ready";await panel.getByRole("link",{name:"Open review ↗",exact:true}).waitFor();assert.equal(await panel.getByRole("link",{name:"Open review ↗",exact:true}).getAttribute("href"),`/reviews/${codeReviews[0].id}/`);
+ assert.equal(await panel.getByRole("link",{name:"Local review ↗",exact:true}).getAttribute("href"),codeReviews[0].links.local);
+ assert.equal(await panel.getByRole("link",{name:"Public review ↗",exact:true}).getAttribute("href"),codeReviews[0].links.public);
+ await panel.getByRole("button",{name:"Update review",exact:true}).click();await panel.getByLabel("Head branch").fill("feature/retry-v2");await panel.getByRole("button",{name:"Preview comparison",exact:true}).click();await panel.getByRole("checkbox").check();await panel.getByRole("button",{name:"Prepare review",exact:true}).click();await panel.locator(".code-review-session").getByText("main → feature/retry-v2",{exact:true}).waitFor();assert.equal(codeReviews.length,2);assert.equal(codeReviews[1].logicalId,codeReviews[0].id);
+ await panel.getByLabel("Review source",{exact:true}).selectOption("pr");await panel.getByLabel("GitHub PR URL").fill("https://github.com/example/repository/pull/17");await panel.getByRole("button",{name:"Preview comparison",exact:true}).click();await panel.getByRole("checkbox").check();await panel.getByRole("button",{name:"Prepare review",exact:true}).click();await panel.locator(".code-review-session").getByText("https://github.com/example/repository/pull/17",{exact:true}).waitFor();assert.equal(codeReviews[2].source.kind,"pr");
+ const layout=await panel.evaluate(n=>({client:n.clientWidth,scroll:n.scrollWidth}));assert.ok(layout.scroll<=layout.client+1,JSON.stringify(layout));
+ if(process.env.REVIEW_SCREENSHOT_DIR)await page.screenshot({path:`${process.env.REVIEW_SCREENSHOT_DIR}/${name.replaceAll(" ","-")}-sessions.png`});
+ await page.reload();await open();await panel.getByRole("link",{name:"Open review ↗",exact:true}).waitFor();assert.deepEqual(errors,[]);console.log(`ok - ${name}: code review pinned confirmation, one dispatch, reload and version history`);
+ }finally{await browser.close();}
+}
+
+async function runAttachReview(engine, name, options) {
+  resetState({ linked: true });
+  const taskId = id(909);
+  batchPulls = [pullRequest(105, "Already reviewed", { linked_thread_root_id: root.id, linked_task_id: taskId,
+    linked_task_number: 9, linked_task_status: "done", linked_assignee_id: agent.id })];
+  state.messages = [{ ...root, is_task: true, task_number: 9, task_status: "done" }];
+  state.tasks = [{ id: taskId, number: 9, message_id: root.id, channel_id: channelId, title: "Original review",
+    status: "done", version: 4, channel_name: "repo", assignee_id: agent.id, assignee_name: agent.display_name,
+    created_at: createdAt, updated_at: createdAt }];
+  taskAttachment = { taskId, pullUrl: batchPulls[0].url, agentId: agent.id, agentName: agent.display_name, review: null };
+  const browser = await engine.launch();
+  try {
+    const page = await (await browser.newContext({ serviceWorkers: "block", ...options })).newPage();
+    page.setDefaultTimeout(10000);
+    await page.goto(origin);
+    const inbox = await openInbox(page, Boolean(options.isMobile));
+    await inbox.locator('.github-inbox-row[data-thread-id="106"]').getByRole("button", { name: "repo", exact: true }).click();
+    await page.getByRole("tab", { name: /^Pull requests/ }).click();
+    const card = page.locator('.github-pull-card[data-number="105"]');
+    await card.getByRole("button", { name: "Interactive review", exact: true }).click();
+    const dialog = page.getByRole("dialog", { name: "Interactive review" });
+    await dialog.getByText(/Assigned to Speed/).waitFor();
+    assert.equal(await dialog.getByRole("button", { name: "Confirm and prepare review" }).count(), 0);
+    await dialog.getByRole("button", { name: "Preview comparison" }).click();
+    await dialog.getByRole("button", { name: "Confirm and prepare review" }).click();
+    const local = dialog.getByRole("link", { name: "Local review ↗", exact: true });
+    await local.waitFor();
+    assert.equal(await local.getAttribute("href"), taskAttachment.review.links.local);
+    assert.equal(await dialog.getByRole("link", { name: "Public review ↗", exact: true }).getAttribute("href"), taskAttachment.review.links.public);
+    await page.keyboard.press("Escape");
+    await dialog.waitFor({ state: "hidden" });
+    await card.getByRole("button", { name: /^Open thread/ }).click();
+    const taskCard = page.locator(".thread-task-card");
+    await taskCard.getByText("done", { exact: true }).first().waitFor();
+    await taskCard.getByRole("button", { name: "Interactive review", exact: true }).click();
+    await local.waitFor();
+    assert.equal(await local.getAttribute("href"), taskAttachment.review.links.local);
+    assert.equal(await dialog.getByRole("button", { name: "Confirm and prepare review" }).count(), 0);
+    console.log(`ok - ${name}: attaches from PR card, opens same review from original task thread`);
+  } finally {
+    batchPulls = null;
+    await browser.close();
+  }
+}
+
+const browserFilter = process.env.GITHUB_BROWSER;
+assert.ok(!browserFilter || ["chromium", "webkit"].includes(browserFilter), "Unknown GITHUB_BROWSER");
 try {
-  await runLongNames(chromium, "chromium desktop");
-  await runLongNames(webkit, "webkit desktop");
-  await run(chromium, "chromium desktop", { viewport: { width: 1280, height: 820 } });
-  await run(webkit, "webkit desktop", { viewport: { width: 1280, height: 820 } });
-  await run(webkit, "webkit iphone", { ...devices["iPhone 13"] });
-  await runLinked(chromium, "chromium desktop", { viewport: { width: 1280, height: 820 } });
-  await runLinked(webkit, "webkit desktop", { viewport: { width: 1280, height: 820 } });
-  await runLinked(webkit, "webkit iphone", { ...devices["iPhone 13"] });
-  await runCacheAndSwr(chromium, "chromium desktop", { viewport: { width: 1280, height: 820 } });
-  await runCacheAndSwr(webkit, "webkit iphone", { ...devices["iPhone 13"] });
-  await runRepositoryPreferences(chromium, "chromium desktop", { viewport: { width: 1280, height: 820 } });
-  await runRepositoryPreferences(webkit, "webkit iphone", { ...devices["iPhone 13"] });
+  for (const [engine, name] of [[chromium, "chromium"], [webkit, "webkit"]]) {
+    if (browserFilter && name !== browserFilter) continue;
+    const desktop = { viewport: { width: 1280, height: 820 } };
+    const phone = { ...devices["iPhone 13"] };
+    await runCodeReview(engine, `${name} desktop`, desktop);
+    await runCodeReview(engine, `${name} phone`, phone);
+    await runAttachReview(engine, `${name} desktop`, desktop);
+    await runAttachReview(engine, `${name} phone`, phone);
+    await runStackReview(engine, `${name} desktop`, desktop);
+    await runStackReview(engine, `${name} phone`, phone);
+    await runLongQueue(engine, `${name} desktop`, { viewport: { width: 1457, height: 570 } });
+    await runLongQueue(engine, `${name} phone`, phone);
+    await runMobileBottomAction(engine, `${name} 360px phone`, { width: 360, height: 690 });
+    await runMobileBottomAction(engine, `${name} 390px phone`, { width: 390, height: 740 });
+    await runBatchLeave(engine, name);
+    await runBatchReview(engine, `${name} desktop`, desktop);
+    await runBatchReview(engine, `${name} phone`, phone);
+    await runLongNames(engine, `${name} desktop`);
+    await run(engine, `${name} desktop`, desktop);
+    await run(engine, `${name} phone`, phone);
+    await runLinked(engine, `${name} desktop`, desktop);
+    await runLinked(engine, `${name} phone`, phone);
+    await runCacheAndSwr(engine, `${name} desktop`, desktop);
+    await runCacheAndSwr(engine, `${name} phone`, phone);
+    await runRepositoryPreferences(engine, `${name} desktop`, desktop);
+    await runRepositoryPreferences(engine, `${name} phone`, phone);
+  }
 } finally {
   api.close();
 }

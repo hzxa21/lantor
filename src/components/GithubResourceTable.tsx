@@ -442,7 +442,7 @@ type GithubPullTableRowProps = {
   notification?: GithubInboxItem | null;
   selected?: boolean;
   highlightTerms?: readonly string[];
-  canReview: boolean;
+  reviewDisabledReason?: string;
   reviewBatchControl?: React.ReactNode;
   onInteractiveReview?: () => void;
   rereviewing: boolean;
@@ -461,7 +461,7 @@ export function GithubPullTableRow({
   notification = null,
   selected = false,
   highlightTerms,
-  canReview,
+  reviewDisabledReason,
   reviewBatchControl,
   onInteractiveReview,
   rereviewing,
@@ -542,34 +542,34 @@ export function GithubPullTableRow({
       }
       lantorCell={
         <>
-        {reviewBatchControl}
-        <GithubLantorActions
-          threadRootId={pullRequest.linked_thread_root_id}
-          linkedTaskNumber={pullRequest.linked_task_number}
-          linkedTaskStatus={pullRequest.linked_task_status}
-          linkedAssigneeName={pullRequest.linked_assignee_name}
-          showRereview={pullRequest.review_is_stale}
-          staleLabel={pullStaleReviewLabel(pullRequest)}
-          staleTitle={
-            pullRequest.review_anchor_sha
-              ? `Reviewed ${pullRequest.review_anchor_sha.slice(0, 7)}; current head ${pullRequest.head_sha.slice(0, 7)}`
-              : undefined
-          }
-          rereviewing={rereviewing}
-          rereviewBusy={rereviewBusy}
-          onRereview={() => onRereview(pullRequest)}
-          onOpenThread={() => {
-            if (pullRequest.linked_thread_root_id) onOpenThread(pullRequest.linked_thread_root_id);
-          }}
-          primaryActionLabel="Review with agent"
-          primaryActionDisabled={!canReview}
-          primaryActionTitle={!canReview ? "Add an agent to review this pull request" : undefined}
-          onPrimaryAction={() => onReview(pullRequest)}
-        />
-        {onInteractiveReview && (
-          <button type="button" className="github-primary-action github-thread-action"
-            onClick={onInteractiveReview}>Interactive review</button>
-        )}
+          {reviewBatchControl}
+          <GithubLantorActions
+            threadRootId={pullRequest.linked_thread_root_id}
+            linkedTaskNumber={pullRequest.linked_task_number}
+            linkedTaskStatus={pullRequest.linked_task_status}
+            linkedAssigneeName={pullRequest.linked_assignee_name}
+            showRereview={pullRequest.review_is_stale}
+            staleLabel={pullStaleReviewLabel(pullRequest)}
+            staleTitle={
+              pullRequest.review_anchor_sha
+                ? `Reviewed ${pullRequest.review_anchor_sha.slice(0, 7)}; current head ${pullRequest.head_sha.slice(0, 7)}`
+                : undefined
+            }
+            rereviewing={rereviewing}
+            rereviewBusy={rereviewBusy}
+            onRereview={() => onRereview(pullRequest)}
+            onOpenThread={() => {
+              if (pullRequest.linked_thread_root_id) onOpenThread(pullRequest.linked_thread_root_id);
+            }}
+            primaryActionLabel="Review with agent"
+            primaryActionDisabled={Boolean(reviewDisabledReason)}
+            primaryActionTitle={reviewDisabledReason}
+            onPrimaryAction={() => onReview(pullRequest)}
+          />
+          {onInteractiveReview && (
+            <button type="button" className="github-lantor-btn"
+              onClick={onInteractiveReview}>Interactive review</button>
+          )}
         </>
       }
       diffCell={
